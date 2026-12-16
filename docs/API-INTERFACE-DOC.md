@@ -460,21 +460,24 @@
 | GET | `/health` | 健康检查（后端 + 依赖服务可达性） |
 | GET | `/api/system/info` | 平台元信息（版本、模块就绪状态） |
 
-## 7.1 LLM 设置（`llm`）
+## 7.1 LLM 设置（`llm`，用户级双层：我的 LLM / 平台默认，2026-12-16）
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| GET | `/api/llm/settings` | 读取 LLM 运行时配置（不含 API key 明文） |
-| PUT | `/api/llm/settings` | 保存 LLM 运行时配置；`api_key` 单独落到后端 secrets |
+| GET | `/api/llm/settings` | 本人**有效配置**（我的层覆盖平台层，不含 key 明文）；admin 额外返回 `platform` 段 |
+| PUT | `/api/llm/settings` | 保存 LLM 配置；`scope=user`（缺省）任何登录用户改本人层，`scope=platform` 仅 admin；`api_key` 单独落到后端 secrets |
+| GET | `/api/llm/settings/reveal?scope=user\|platform` | 返回 key 明文（供设置页回显）。`scope=user`（缺省）**仅本人** key（未配本人 key 返回空串 + `using_platform_default=true`）；`scope=platform` 仅 admin，返回平台默认 key |
 | GET | `/api/llm/env-hints` | 返回 `.env` 中的 base_url/model/key 配置状态（key 仅布尔） |
-| POST | `/api/llm/test` | 测试 LLM 连通性，可临时覆盖 base_url/model/api_key |
+| POST | `/api/llm/test` | 测试 LLM 连通性；请求体参数优先，缺省按 `scope` 作用域生效配置（`scope=platform` 仅 admin 走平台层） |
 
-- 配置分层：
-  - 非敏感配置（provider、model、temperature、timeout、max_tokens、提示词模板）走 `data/llm_config.json`。
-  - API key 走 **环境变量优先**；若环境变量未设置，则读取后端 `secrets/LLM_API_KEY.json`（文件权限 600，可选 Fernet 加密）。
-- `GET /api/llm/settings` 响应：`data.api_key_configured`（布尔）与 `data.api_key_source`（`env` / `file` / `none`），**永不返回 key 明文**。
-- `PUT /api/llm/settings` 请求体：`{ "provider": "openai_compatible", "model": "default", "temperature": 0.2, "timeout": 120, "max_tokens": 4096, "api_key": "sk-...", "prompts": { "ontology_generation": "...", "instance_extraction": "...", "reverse_engineering": "...", "kg_construction": "..." } }`。
-  - `api_key` 为空字符串时删除已保存的 `secrets/LLM_API_KEY.json`。
-- `POST /api/llm/test` 请求体：`{ "base_url": "http://.../v1", "model": "...", "api_key": "sk-...", "timeout": 30 }`；响应：`data = { "ok": true, "latency_ms": 123, "model": "...", "url": "...", "content_preview": "Hi" }`。
+- 双层模型（V2 多用户隔离修复）：
+  - **平台层**（admin 维护，全体用户回退）：`data/llm_config.json` + `secrets/LLM_API_KEY.json`（env `LLM_API_KEY`/`OPENAI_API_KEY` 优先于文件）。
+  - **用户层**（个人独立配置，优先于平台层）：`data/shared/llm_user_configs.json`（非敏感覆盖：provider/model/base_url/temperature/timeout/max_tokens/prompts）+ `secrets/LLM_API_KEY_<username>.json`（个人 key，chmod 600，可选 Fernet 加密）。
+  - 字段级回退：用户层存在的字段覆盖平台层；未填字段自动回退平台层；base_url 优先级 用户层 > 平台层 > env > 默认。
+- `GET /api/llm/settings` 响应：`data.effective`（本人生效：provider/model/base_url/temperature/timeout/max_tokens/`api_key_source`∈`user|env|file|openai_env|openai_file|none`/`api_key_configured`）、`data.mine`（仅用户层原始覆盖，可为 null）、`data.prompts`、`data.is_admin`、`data.platform`（仅 admin：`{view, api_key_configured, prompts}`）。
+- `PUT /api/llm/settings` 请求体：`{ "scope": "user"|"platform", "provider": "...", "model": "...", "base_url": "http://.../v1", "temperature": 0.2, "timeout": 120, "max_tokens": 4096, "api_key": "sk-...", "clear_api_key": false, "prompts": { ... } }`。
+  - `api_key` 非空=更新该作用域的 key；null/空串=不修改；`clear_api_key=true`=清除该作用域 key（user → `LLM_API_KEY_<username>`，platform → `LLM_API_KEY`）。
+  - 安全边界：非 admin 的 `scope=platform` PUT/reveal 一律 403；`reveal` 永不返回他人或平台 key（非 admin 视角）。
+- `POST /api/llm/test` 请求体：`{ "scope": "user"|"platform", "base_url": "http://.../v1", "model": "...", "api_key": "sk-...", "timeout": 30 }`；响应：`data = { "ok": true, "latency_ms": 123, "model": "...", "url": "...", "content_preview": "Hi" }`。
 
 - `GET /health` 响应（HTTP 200 表示服务存活；依赖不可达时仍 200 但 `dependencies` 标 unhealthy，便于告警）：
 ```json
@@ -525,13 +528,14 @@
 - **接入鉴权（P0-2）**：`/mcp/{project_id}` 所有请求须带 `Authorization: Bearer <token>`（或 `?token=`）；缺失/无效 → HTTP 401 `{ "error": "UNAUTHORIZED" }`；未发布项目 → HTTP 404 `{ "error": "NOT_PUBLISHED" }`，且不出现在 `/mcp/status`（不再"连接即注册"）。token 经 §5.2 `POST /api/mcp/server/token` 生成。
 - **会话治理（P0-2）**：Streamable 会话空闲超时 30 分钟（过期后旧 `Mcp-Session-Id` 得 404，客户端重走 `initialize`）；内存驻留项目端点上限 100、空闲 30 分钟回收——**发布态以磁盘为准**（`mcp_published.json`，重启自动恢复），回收无副作用。
 
-### 11.2 工具（6 个，VS2-00 后随切片递增）
+### 11.2 工具（随切片递增，当前 14 个，完整契约见 §11.4 与 `mcp_server.TOOLS_CONTRACT`）
 
 | 工具名 | 输入 | 输出语义 |
 |---|---|---|
 | `ontology_query` | `{ "ontology_id": "本体名称或 uuid（可选）", "query": "对象 id/名称子串（可选）" }` | **`ontology_id` 留空 → 返回已发布本体清单** `{ published, count, ontologies: [{ontology_id, name, object_count}], hint }`（P2-①）；否则按名称/ID 解析后返回本体结构摘要（对象列表 + 属性/关系计数） |
 | `inference_trace` | `{ "ontology_id": "本体名称或 uuid" }` | OWL2-RL 风格推理链路 steps（同 §4 inference） |
-| `instance_get` | `{ "ontology_id": "本体名称或 uuid", "object_type": "obj_x（可选）", "instance_id": "（可选）", "limit": 50, "offset": 0, "fields": "attr1,attr2"（可选，逗号分隔字符串或数组） }` | 实例读取（P1-4）：**limit 默认 50/上限 200**、offset 翻页、fields 属性白名单投影（**字符串优先**，与 stdio bridge 一致；数组仍兼容）；返回 `{ ontology_id, total, offset, limit, has_more, count, instances }`，截断且未过滤时附 `hint` |
+| `instance_get` | `{ "ontology_id": "本体名称或 uuid", "object_type": "obj_x（可选）", "instance_id": "（可选）", "key_value": "业务主键值（可选）", "limit": 50, "offset": 0, "fields": "attr1,attr2"（可选，逗号分隔字符串或数组） }` | 实例读取（P1-4）：**limit 默认 50/上限 200**、offset 翻页、fields 属性白名单投影（**字符串优先**，与 stdio bridge 一致；数组仍兼容）；**`key_value` 按对象业务主键（stable_key）值精确定位**（2026-12-14 §94：替代为找单条而全量翻页）；返回 `{ ontology_id, total, offset, limit, has_more, count, instances }`，截断且未过滤时附 `hint`（提示可用 `key_value` 定位） |
+| `instance_upsert`(2026-12-14, §94) | `{ "ontology_id": "本体名称或 uuid", "object_type": "对象 id 或名称（必填）", "items": [ {属性 id: 值, ...}, ... ]（≤500 条）, "replace": false, "dry_run": false, "reason": "（可选）" }` | **按业务主键（stable_key）批量新增/更新实例（side_effect=true）**，`trigger_source=mcp`：命中 stable_key→合并更新（保留未携带字段+原 record id；`replace=true` 整体替换）、未命中→新增、缺主键值→skipped；**返回逐行 `op=update/create/skipped` 摘要＋变更字段，不返回全量实例**（防上下文溢出，根治"刷新基线须全量拉取"）；`dry_run=true` 仅试算不落库；写入后命中的能力结果标记 stale（可经 `capability_call` 重算）；仅上传型实例可写（源连接型被跳过）；对象未定义 stable_key → `NO_STABLE_KEY` |
 | `action_invoke`(VS8, V2-13) | `{ "action_id": "uuid", "confirmation_token": "uuid"?, "input": "JSON 对象字符串（触发执行时）", "dry_run": false }` | **触发/确认执行 Action（side_effect=true）**，`trigger_source=mcp`：传 `input` 按 risk_level 分流（low 门通过自动回写；medium AI 三条件评估通过自动、否则返回 `confirmation_token` 升级人工；high 返回 `confirmation_token` 待确认）；传 `confirmation_token` 确认回写（签核标识=`mcp`+时间戳）；`dry_run=true` 仅预览；失败场景可经 REST `.../logs/{log_id}/replay` 重放 |
 | `term_lookup`(M1-A) | `{ "term": "词条/同义词", "value": "键值（可选）", "dry_run": false, "confirm_cost": false }` | 数据字典解析＋多系统联邦并行查询（来源标记/未覆盖显式/冲突并存）；`dry_run=true` 仅返回成本预估、确认前零外呼 |
 | `capability_call`(M1-B) | `{ "capability": "能力 name 或 id", "instance_id": "record_id", "dry_run": false, "inputs": {...} }` | 执行**已发布(active)**能力并返回四要素溯源（能力版本＋输入实例＋输入属性原值＋lookup 命中 record_id/编码/原始值）；`inputs`（M1-E）接收联邦读结果为临时输入覆盖，**不落库**，返回 `input_overrides/data_gaps/inputs_persisted=false`；`capability` 留空返回已发布能力清单；`dry_run=true` 不写回；draft 调用 `FORBIDDEN_DRAFT`(403) |
@@ -562,6 +566,7 @@
 | `TERM_NOT_FOUND` | 数据字典无匹配词条（不猜测，M1-A） |
 | `FEDERATED_QUERY_FAILED` | 词条覆盖的全部外部系统查询失败（M1-A） |
 | `CAPABILITY_FAILED` | 能力不存在/未发布/实例不匹配等执行失败，文本附 `http_status`（M1-B） |
+| `NO_STABLE_KEY` | 对象未定义业务主键（stable_key），无法按键 upsert（instance_upsert，§94） |
 
 ### 11.4 工具契约（P-02 借鉴补丁）
 每个自动生成工具附带读写/前置后置/副作用契约，供外部 Agent 静态判断是否会改动数据，降低误调风险（完整版见 `docs/mcp_tools_contract.yaml` 与 `mcp_server.TOOLS_CONTRACT`）：
@@ -571,6 +576,7 @@
 | `ontology_query` | 本体TBox, 实例ABox | — | false | 本体已加载且非空 |
 | `inference_trace` | 推理结论, 推导路径 | — | false | 已执行过推理快照 |
 | `instance_get` | 实例ABox | — | false | 实例存在 |
+| `instance_upsert`(§94) | 实例ABox, 本体TBox（stable_key/属性/校验） | 实例ABox（按 stable_key 合并更新/新增）, 实例变更审计, 能力结果 stale 标记 | **true** | 本体已发布 + 对象已定义 stable_key + items 非空≤500 + 仅上传型实例 |
 | `action_invoke`(VS8) | Action定义, 目标外部系统 | 外部系统, 本地执行日志 | **true** | Action 已定义 + 已人工确认 |
 | `term_lookup`(M1-A) | 数据字典, 外部系统（并行只读） | — | false | 字典存在可用词条 |
 | `capability_call`(M1-B) | 能力注册表, 实例ABox, 联邦读临时输入 inputs（不落库） | 实例ABox（output_attribute + `__capability__` 元数据，dry_run 不写；inputs 不写入） | **true** | 能力 active + 实例存在且对象类型一致 |
@@ -1801,3 +1807,115 @@ stdio 传输是「进程＝会话」：**stdout 只能承载 JSON-RPC 帧**，�
 - `backend/tests/test_v2_23_mcp_tool_config.py` **8 用例**（TC-23-01~07 / TCE-23-01）：契约完整＋有副作用识别 / 缺省全开 / 停用 list 隐藏 / PUT 白名单即时生效 / 配置落盘重启保持 / 项目隔离 / 审计留痕 / 非法工具名过滤。
 - 回归：L5 `backend/tests` **215/215**（207 既有＋8 新增 V2-23）；`test_v2_18_stdio`＋`test_vs5_vs8`（11 passed）无破坏。
 - 用例登记：docs/V2-测试用例.md 十一·补补 V2-23（TC-23-01~07/TCE-23-01，含执行结果行）。
+
+## 42. 数据字典接入执行链 + field_map 映射模板（HF-14，2026-11-23）
+
+来源：`hotfix/hotfix-数据字典映射执行链-2026-11-23.md`。职责边界（§4）：**值级别名**（查找替换，源值 → 标准值）归数据字典；**计算口径**（逻辑判断）留在能力表达式——禁止把计算口径写进字典（两层真相反模式）。
+
+### 42.1 值级别名归一化（执行链集成，无新端点）
+
+- 集成点：能力执行引擎 `lookup(otype, {dims}, attr)` 取维度值之后、匹配之前，维度值逐键过字典别名归一化（`backend/capabilities/__init__.py` `_build_ctx`/`do_lookup`）。
+- 词条复用既有结构：`canonical`=标准值、`synonyms`=值级别名、`object_type`+`property_id` 定位维度（匹配顺序：`(object_type, property_id)` 精确 → `("", property_id)` 通用键）。
+- 归一化口径：`normalize_text`（NFKC + 空白折叠 + casefold）；miss / 字典为空 → 原值透传（行为与接入前完全一致，向后兼容）。
+- 字典变更**即时生效**（每次执行重建映射表，不缓存、不触发能力版本变更）。
+- trace 留痕：命中时 `trace.lookups[]` 追加 `dims_normalized` 字段（`{attr: {alias, canonical}}`；既有 8 字段不变，`dims` 保持提交原值）。
+
+### 42.2 映射模板端点（`POST /api/ingest/candidates/{id}/approve` 与 `batch-approve` 成功后自动固化）
+
+field_map 在 approve 成功后按 `(ontology_id, object_type, source_ref)` upsert 到项目级 `mapping_templates` 资产（`use_count` 递增）；空 field_map 不落模板；固化失败不影响入库主流程。
+
+#### `GET /api/ingest/mapping-templates`
+
+查询参数：`project_id`。
+
+```json
+{ "success": true, "data": { "items": [ { "id": "…", "ontology_id": "…", "object_type": "Supplier",
+  "source_ref": "维保报价.xlsx", "field_map": {"供应商名称": "name"}, "field_map_source": "file",
+  "use_count": 2, "created_at": "…", "updated_at": "…" } ] } }
+```
+
+#### `PUT /api/ingest/mapping-templates/{template_id}`
+
+请求体：`{"field_map": {…}, "source_ref": "可选重命名"}`；`field_map` 必须为非空 JSON 对象（422 `INVALID_TEMPLATE`）。返回更新后的模板记录。审计 action=`mapping_template_update`。
+
+#### `DELETE /api/ingest/mapping-templates/{template_id}`
+
+返回 `{"success": true, "data": {"deleted": "<id>"}}`；不存在 404。审计 action=`mapping_template_delete`。删除不影响已入库实例与能力。
+
+### 42.3 验收
+
+- `backend/tests/test_hf14_dictionary_exec.py` **10 用例**：映射表结构 / 归一化命中与 miss / 无同义词词条不进表 / 空字典 LOOKUP_NOT_FOUND 行为不变（验收 4）/ 别名命中 + trace 留痕（验收 1）/ 字典变更即时生效且能力 version 不变（验收 2）/ 未命中原值精确匹配不受干扰 / 模板 upsert + use_count / 编辑与删除校验 / 端点信封 `{success, data:{items}}`（验收 3 后端部分；UI 套用在导入页「套用映射模板」下拉与字典页「映射模板」卡）。
+- 回归：L5 `backend/tests` **369/369** 全绿；`scripts/verify_m1b_capabilities.py` L1 87 项硬基准通过（TOOLS_CONTRACT 失败为既有问题：MCP 工具已扩至 13 个而脚本仍断言 6 个，与本修复无关）。
+
+## 43. 部门即服务端隔离边界（HF-15，2026-11-26）
+
+缺陷（用户报告）：新建建模人用户（无论部门）登录后可见全部部门项目并可编辑任意项目。根因：UI 建用户只传 `department`（tenant_id 恒落 default）、项目 tenant_id 存量恒 default，而隔离判定只看 tenant_id——过滤条件恒真；前端顶栏「部门」仅为 localStorage 本地筛选；`archive/restore/promote-to-shared` 端点无租户校验。
+
+### 43.1 修复口径（`backend/tenant.py`）
+
+- **显式 tenant_id（非 default 值）优先；否则 department 作为租户别名；""/"default"/"默认部门" 归一为 default**。
+- 存量显式租户用法（直接配 tenant_id）不受影响；无部门的历史用户/项目仍互见（default 桶，不收紧存量协作）。
+- 生效范围：项目列表过滤、`ensure_project_access`（项目级资源 404）、`schema_visible`/`can_write_schema`（跨部门拒写：共享只授读）、`instance_read_allowed`、`content_open_cap`。
+- 新建项目：`department` 未指定时默认跟随创建者部门（`POST /api/projects`，tenant_id 同步）。
+- 补漏端点校验：`POST /api/projects/{id}/archive`、`/restore`、`/promote-to-shared` 补 `ensure_project_access`（跨部门 404）。
+- 前端：非管理员且已分配部门的用户，顶栏部门选择器不再提供「全部部门」选项（服务端列表同口径）。
+
+### 43.2 存量数据归属说明
+
+历史项目均无 department（归一为 default 桶）。要让部门用户看到既有项目：将项目部门改为该用户部门（`PUT /api/projects/{id}`），或把用户建到「默认部门」。admin 不受影响。
+
+### 43.3 验收
+
+- `backend/tests/test_hf15_tenant_department_isolation.py` **9 用例**：归一化三分支 / 回退链（显式租户优先）/ same_tenant 部门判定（含 default 桶不收紧）/ 跨部门拒写与实例拒读 / 列表按部门过滤（admin 全可见）/ 跨部门单资源 404 / archive、restore 跨部门拦截 / 显式租户向后兼容。
+- 真实冒烟（本地运行实例）：B 部门建模人 → 项目列表 0 可见（admin 20）→ 跨部门 PUT 改名 404 → 同部门自建项目可编辑 → 清理。
+- 回归：L5 `backend/tests` **374 passed + 4 skipped**（skip 为 V2-20 PG 不可达环境跳过，与本修复无关；V2-06 既有租户用例全绿）。
+
+## 44. MCP 实例级写回：`instance_upsert` + `instance_get` `key_value` 过滤（§94，2026-12-14）
+
+缺陷（用户报告，§94 诊断）：外部 AI 平台经 MCP「刷新国内差旅成本基线」时反复出现"输出过长，请输入'继续'"。根因：**MCP 无实例级写回工具**——写操作仅 `action_invoke`（回写外部系统）与 `capability_call`（执行能力写结果属性），"刷新基线"这类直接改实例内容的操作无对应工具；`instance_get` 只能按 UUID `instance_id` 或全量翻页，而 Agent 从 Excel 只知道业务键（国家/编码），只能不加 `object_type` 地**全量拉取**（本项目 515 条 ≈ 477KB ≈ 15–20 万 token）再在上下文里逐条 diff → 触发 AI 平台输出长度溢出。单条工具响应不超长，是"全量拉取 + 跨轮累积"导致。
+
+### 44.1 新增工具 `instance_upsert`（按业务主键批量 upsert，side_effect=true）
+
+按对象的 `stable_key`（业务主键，如 `travel_cost_baseline` 的 `code`）定位已有实例：
+
+- **命中** → 合并更新（保留原 `record id` 与本次未携带字段；`replace=true` 则整体替换、清空未携带字段）；
+- **未命中** → 新增；
+- **缺主键值** → 该行 `op=skipped`（不报错、不中断整批）；
+- **源连接型（联邦）实例** → 命中即跳过并提示（V2-02 INV-1：内容值不落本地）。
+
+关键设计：**无需先 `instance_get` 全量拉取再逐条改**——直接按业务键 upsert，返回**逐行 `op=update/create/skipped` 摘要 + 变更字段 + 汇总**（`updated/created/skipped`），**不返回全量实例**，从机制上消除大响应/上下文溢出。
+
+- 入参：`{ontology_id, object_type（对象 id 或名称，必填）, items:[{属性id:值,...}]（≤500 条，列表或 JSON 字符串）, replace=false, dry_run=false, reason=""}`。
+- 校验：每行走与 REST `PUT/PATCH` **同源**的 `ingestion.validate_instance`（SHACL + 字段白名单 + 复合唯一）；`replace=true` 强制严格校验；校验未通过 → 该行 `skipped` 并附原因，不阻断其它行。
+- 写入后：按受影响基线把命中的能力结果标记 stale（`_invalidate_capability_results`）；单批末尾做一次 `_sync_rdf`。
+- 审计：逐行写 `instance_change_logs`（`operation` 前缀 `MCP-UPSERT`，`operator=mcp`）。
+- V2-22 过程链：`make_instance_upsert_steps`（data_fetch + 逐行 compute + result），恒落库 `source="mcp:instance_upsert"`，`include_trace=true` 时响应附 `process_trace`。
+- 权限：加入 `WRITE_TOOLS`（仅 `role=execute` 服务账号可调；`role=read` 不可见/拒调）＋ `ONTOLOGY_ID_TOOLS`（scope 收窄时 `ontology_id` 须落在 scope 内）。
+
+典型用法（刷新差旅基线）：
+```json
+{ "ontology_id": "服务产品部-通用服务器原厂维保成本核算",
+  "object_type": "travel_cost_baseline",
+  "items": [
+    { "code": "美国", "country": "美国", "flight": 10000, "hotel": 1890, "meal": 385, "misc": 315 },
+    { "code": "德国", "country": "德国", "flight": 15000, "hotel": 1440, "meal": 304, "misc": 304 }
+  ],
+  "reason": "按 国内差旅成本.xlsx 刷新基线" }
+```
+
+### 44.2 `instance_get` 增 `key_value` 过滤
+
+新增可选参数 `key_value`：按对象业务主键（`stable_key_value`，入库时已 str 化）值精确过滤，与 `object_type`/`fields` 可组合。用于"按业务键定位单条/少量实例"，替代全量翻页。截断时的 `hint` 同步提示可用 `key_value=<业务键值>` 精确定位。
+
+### 44.3 影响面
+
+- 工具全集 13 → **14**（`TOOLS_CONTRACT`、`WRITE_TOOLS`、`ONTOLOGY_ID_TOOLS`、`_tool_example` 同步；`mcp_tools_contract.yaml`、§11.2/§11.4 同步）。
+- 前端 MCP 工具目录/开关读 `all_tools`/`side_effect` 动态生成，自动纳入新工具（`⚠ 有副作用` 红色警示），无需改前端。
+- 仅 stdio 与 HTTP 端点共用 `mcp_server._register_tools`，一处新增两处生效。
+
+### 44.4 验收
+
+- 新增 `backend/tests/test_mcp_instance_upsert.py` **7 用例**（TC-94）：工具已注册且属写类契约 + tools/list 可见 / dry_run 逐行试算不落库 / 真实 upsert（美国合并更新+新增 misc、德国新增、日本不变、总数=3）/ replace 整体替换清空未携带字段 / 变更落实例变更审计（MCP-UPSERT，operator=mcp）/ 空 items → `INVALID_ARGUMENT`（isError）/ `instance_get` key_value 精确定位（含不存在键=0 条）。
+- 既有 `test_v2_23_mcp_tool_config.py`（工具计数 13→14，改断 `len(TOOLS_CONTRACT)` 派生值）、`test_v2_18_stdio.py`（工具集 = `TOOLS_CONTRACT` ∪ 扩展，自动纳入新工具）适配。
+- 回归：L5 `backend/tests` 全量（含 V2-20 PG 不可达 4 跳过）——见 TASK_CHECKPOINT §95。
+- 数据侧提示（非代码）：库内 `travel_cost_baseline` 存量 6 条存在**列错位**（导入映射只选 4 列且顺序偏移：机票金额塞进 `country`、`flight` 存住宿、`meal` 存公杂、`misc` 缺失；14 国仅进 6 条）。本次修复使 Agent 可用 `instance_upsert` 按 `code` 正确重刷，但**重刷前应先修正/重建映射**，否则会把错位值再次写入。

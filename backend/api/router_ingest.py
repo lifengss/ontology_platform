@@ -930,10 +930,61 @@ def _approve_one(rec: dict, candidate_id: str, project_id: str) -> dict:
         _sync_rdf(project_id, rec.get("ontology_id"))
     rec["approve_result"] = result
     store.update(candidate_id, rec)
+    # HF-14②：approve 成功后把候选携带的 field_map 固化为项目级映射模板
+    # （mapping_templates 资产），使"源表字段 → 本体属性"的映射语义留痕、可复用——
+    # 重复导入同源表时 UI 可直接套用。失败不阻断 approve 主流程。
+    if result.get("imported", 0) > 0:
+        try:
+            import dictionary as _dict_svc
+            fm = (rec.get("mapping") or {}).get("field_map")
+            if fm:
+                _dict_svc.upsert_mapping_template(
+                    project_id, rec.get("ontology_id") or "", rec.get("object_type") or "",
+                    rec.get("source_ref") or "", fm,
+                    field_map_source=(rec.get("mapping") or {}).get("field_map_source"))
+        except Exception as e:  # noqa: BLE001 —— 模板留痕失败不影响入库结果
+            logger.warning("HF-14 映射模板固化失败（不影响入库）: %s", e)
     logger.info("approve candidate_id=%s project_id=%s imported=%d inserted=%d dedup=%d violations=%d",
                 candidate_id, project_id, result["imported"], result.get("inserted", 0),
                 result.get("dedup_updated", 0), len(result["violations"]))
     return result
+
+
+# ---------------------------------------------------------------------------
+# HF-14②：映射模板管理端点（项目级资产，供 UI 查看/编辑/复用）。
+# ---------------------------------------------------------------------------
+
+@router.get("/mapping-templates")
+def list_mapping_templates_ep(request: Request, project_id: str = Depends(project_id_param)):
+    ensure_project_access(request, project_id)
+    import dictionary as _dict_svc
+    return success({"items": _dict_svc.list_mapping_templates(project_id)})
+
+
+@router.put("/mapping-templates/{template_id}")
+def update_mapping_template_ep(request: Request, template_id: str, payload: dict,
+                               project_id: str = Depends(project_id_param)):
+    ensure_project_access(request, project_id)
+    import dictionary as _dict_svc
+    rec = _dict_svc.update_mapping_template(project_id, template_id, payload)
+    audit_svc.record_from_request(request, "mapping_template_update", project_id=project_id,
+                                  target_type="mapping_template", target_id=template_id,
+                                  target_name=rec.get("source_ref", ""),
+                                  after={"field_map_size": len(rec.get("field_map") or {})})
+    return success(rec)
+
+
+@router.delete("/mapping-templates/{template_id}")
+def delete_mapping_template_ep(request: Request, template_id: str,
+                               project_id: str = Depends(project_id_param)):
+    ensure_project_access(request, project_id)
+    import dictionary as _dict_svc
+    ok = _dict_svc.delete_mapping_template(project_id, template_id)
+    if not ok:
+        raise ApiError("NOT_FOUND", "映射模板不存在", http_status=404)
+    audit_svc.record_from_request(request, "mapping_template_delete", project_id=project_id,
+                                  target_type="mapping_template", target_id=template_id)
+    return success({"deleted": template_id})
 
 
 @router.post("/candidates/{candidate_id}/approve")

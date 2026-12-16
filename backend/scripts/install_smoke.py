@@ -41,6 +41,19 @@ def req2(method, path, body=None, expect=200):
     return payload
 
 
+def req_upload(path, filename, content, mime):
+    """multipart 文件上传（导入通道冒烟用）。"""
+    boundary = "----smokebnd%s" % int(time.time() * 1000)
+    body = (("--%s\r\nContent-Disposition: form-data; name=\"file\"; filename=\"%s\"\r\n"
+             "Content-Type: %s\r\n\r\n") % (boundary, filename, mime)).encode("utf-8") \
+        + content.encode("utf-8") + ("\r\n--%s--\r\n" % boundary).encode("utf-8")
+    r = urllib.request.Request(BASE + path, data=body)
+    r.get_method = lambda: "POST"
+    r.add_header("Content-Type", "multipart/form-data; boundary=" + boundary)
+    with opener.open(r, timeout=60) as resp:
+        return json.loads(resp.read().decode())
+
+
 try:
     with opener.open(BASE + "/health", timeout=15) as resp:
         check("/health 探活", resp.getcode() == 200)
@@ -77,6 +90,32 @@ if pid:
         r = req2("POST", "/api/query/sparql?project_id=%s" % pid,
                  {"ontology_id": oid, "query": "SELECT ?s ?p ?o WHERE { ?s ?p ?o } LIMIT 10"})
         check("SPARQL 查询", "data" in r, json.dumps(r, ensure_ascii=False)[:120])
+        # 2026-11-23 新增：完整模型包导出/导入 + TTL 互通导入冒烟
+        try:
+            eb = req2("POST", "/api/ontologies/%s/export-bundle?project_id=%s" % (oid, pid))
+            ok_eb = (eb.get("data") or {}).get("format") == "model-bundle"
+            check("模型包导出（export-bundle）", ok_eb, json.dumps(eb, ensure_ascii=False)[:150])
+            if ok_eb:
+                payload = eb["data"]
+                ib = req_upload("/api/ontologies/import-bundle?project_id=%s" % pid,
+                                payload["filename"], payload["content"], "application/json")
+                d = ib.get("data") or {}
+                ok_ib = (d.get("ontology") or {}).get("objects") == \
+                    json.loads(payload["content"]).get("ontology", {}).get("objects")
+                check("模型包导入保真复现（import-bundle）", ok_ib, json.dumps(ib, ensure_ascii=False)[:200])
+                new_oid = (d.get("ontology") or {}).get("id")
+                if new_oid:
+                    req2("DELETE", "/api/ontologies/%s?project_id=%s" % (new_oid, pid))
+            ttl = req2("POST", "/api/ontologies/%s/export?project_id=%s" % (oid, pid))
+            it = req_upload("/api/ontologies/import-ttl?project_id=%s" % pid,
+                            "smoke-import.ttl", ttl["data"]["content"], "text/turtle")
+            d2 = it.get("data") or {}
+            check("TTL 互通导入（import-ttl）", bool(d2.get("objects")),
+                  json.dumps(it, ensure_ascii=False)[:200])
+            if d2.get("id"):
+                req2("DELETE", "/api/ontologies/%s?project_id=%s" % (d2["id"], pid))
+        except Exception as e:  # noqa: BLE001
+            check("模型包/TTL 导入冒烟", False, str(e)[:150])
     req2("DELETE", "/api/projects/%s" % pid)
 
 failed = [x for x in results if not x[2]]

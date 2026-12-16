@@ -91,3 +91,20 @@ tmp_calc/
 /docs/赛题答题要求.md
 /installer/downloads/
 /installer/payload/
+
+# 一次性诊断/调试产物（2026-12-16 push 前清理，不进发版仓库）
+# —— 根目录及 backend 下以 _ 前缀的临时规格/抽取/冒烟脚本 ——
+backend/_cost_f_spec.py
+backend/_extract_cost.json
+backend/_p2_smoke_prep.py
+# —— scripts/ 下审计/上传/token 等诊断脚本与输出 ——
+scripts/_audit*
+scripts/_gh_up*
+scripts/_upload*
+scripts/_refresh_token.ps1
+scripts/_migration_out.zip
+# —— staging/ 数据更新包中间产物（含业务数据，最终交付物是 dist/ 内 zip）——
+/staging/
+# —— hotfix/ 下 start-services 的备份/变体（正式脚本在 installer/scripts/）——
+hotfix/start-services-fixed.ps1
+hotfix/start-services.ps1.bak-*

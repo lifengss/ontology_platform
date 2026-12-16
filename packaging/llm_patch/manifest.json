@@ -1,0 +1,32 @@
+[
+    {
+        "source":  "backend\\ai_helper\\config.py",
+        "installPath":  "backend\\ai_helper\\config.py",
+        "sha256":  "7AB5302EDDB80052CBF1452CE7541EF157D945F63BA310A0E04920EB8556EB4B",
+        "size":  11940
+    },
+    {
+        "source":  "backend\\api\\router_llm.py",
+        "installPath":  "backend\\api\\router_llm.py",
+        "sha256":  "C65D512FBC6AEE9AAB0885C85549737F3332DC6C42ECDD71539442F41771C080",
+        "size":  8577
+    },
+    {
+        "source":  "backend\\api\\auth_middleware.py",
+        "installPath":  "backend\\api\\auth_middleware.py",
+        "sha256":  "709AF0E73145370DC614C1A8F114D3707BAA984954F78355A830CD16F16C3FE8",
+        "size":  3868
+    },
+    {
+        "source":  "frontend\\app.js",
+        "installPath":  "frontend\\app.js",
+        "sha256":  "995C99EBDF50A2860468CB9388A5411C885B8D613D8EF56F74E83B0AD573300C",
+        "size":  543209
+    },
+    {
+        "source":  "frontend\\index.html",
+        "installPath":  "frontend\\index.html",
+        "sha256":  "011968295D99AD152E15B302DF3A8EB0176DC50B76B8240B81AD713CAA55DDD7",
+        "size":  137601
+    }
+]

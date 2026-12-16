@@ -1,0 +1,158 @@
+[
+    {
+        "source":  "backend\\main.py",
+        "installPath":  "backend\\main.py",
+        "sha256":  "107250DBCD102A1046556533879636D50ACEAFB1105AF81263255CD3F257C149",
+        "size":  15989
+    },
+    {
+        "source":  "backend\\tenant.py",
+        "installPath":  "backend\\tenant.py",
+        "sha256":  "965679610D42583ABAF63B4CE21FC23C503F5382C20DD50A5581C8D601EE7A88",
+        "size":  28552
+    },
+    {
+        "source":  "backend\\api\\auth_middleware.py",
+        "installPath":  "backend\\api\\auth_middleware.py",
+        "sha256":  "A25541E43E41BD8E7133BDF13997EC9E46168458C593C4B0550A15818A65752D",
+        "size":  3565
+    },
+    {
+        "source":  "backend\\api\\router_changesets.py",
+        "installPath":  "backend\\api\\router_changesets.py",
+        "sha256":  "C55344CDAE47FFDD3B224FC63A9BE0A2A085E9A9C1FCEC1657DEF6CED1E64285",
+        "size":  36267
+    },
+    {
+        "source":  "backend\\api\\router_ingest.py",
+        "installPath":  "backend\\api\\router_ingest.py",
+        "sha256":  "5A5B349B70ED8E723F0E8FF7A515229226F0FC8953EAE346BCE6B245C6A4C5B6",
+        "size":  82460
+    },
+    {
+        "source":  "backend\\api\\router_mcp.py",
+        "installPath":  "backend\\api\\router_mcp.py",
+        "sha256":  "4F3D4EC2CE1954767F0534818D7001E675B51EE00DA70243C0A09E118E056AE8",
+        "size":  25825
+    },
+    {
+        "source":  "backend\\api\\router_ontologies.py",
+        "installPath":  "backend\\api\\router_ontologies.py",
+        "sha256":  "5753498884B871A6B6666C87432E87E70B79DC2EA6A0F6D3D32A6FE7543A8DFA",
+        "size":  107829
+    },
+    {
+        "source":  "backend\\api\\router_projects.py",
+        "installPath":  "backend\\api\\router_projects.py",
+        "sha256":  "A11DE2EC4D0B6EB0BFA76E9C8AD3F178EC1E638A8B192F5572AFD115608C0A4F",
+        "size":  18098
+    },
+    {
+        "source":  "backend\\auth\\__init__.py",
+        "installPath":  "backend\\auth\\__init__.py",
+        "sha256":  "25AA1D1161FB5CC096E4EAFFD9A659B2735664482DF65AE02B985CACBC69DBAC",
+        "size":  25428
+    },
+    {
+        "source":  "backend\\capabilities\\__init__.py",
+        "installPath":  "backend\\capabilities\\__init__.py",
+        "sha256":  "8828C8476E9F83DA31A801A6B93623268BB16CE31FA3C95BF9724DE768291854",
+        "size":  64664
+    },
+    {
+        "source":  "backend\\core\\pg_instance_store.py",
+        "installPath":  "backend\\core\\pg_instance_store.py",
+        "sha256":  "EB388903503D65A956E21BB7DFF697B7F4903F3B4E240D8D331F7F31CD64EAEA",
+        "size":  12758
+    },
+    {
+        "source":  "backend\\core\\project_store.py",
+        "installPath":  "backend\\core\\project_store.py",
+        "sha256":  "164B649E1D85EAB47D9C2BFCF3AF5E354EBACFB4403D6BABE1665F30C37B6253",
+        "size":  13323
+    },
+    {
+        "source":  "backend\\core\\trace.py",
+        "installPath":  "backend\\core\\trace.py",
+        "sha256":  "B26A582F49D714C3D38C15F7EE4ADA724E9CE220C8AF83D527EBB0D7CA5D2D04",
+        "size":  16033
+    },
+    {
+        "source":  "backend\\dictionary\\__init__.py",
+        "installPath":  "backend\\dictionary\\__init__.py",
+        "sha256":  "4D7960CD7052EBDFDF2AE68527D412EA6FC072C5AD1C01172B0F6CAA376C753D",
+        "size":  39054
+    },
+    {
+        "source":  "backend\\jena_adapter\\client.py",
+        "installPath":  "backend\\jena_adapter\\client.py",
+        "sha256":  "8BD655AA049E2C9DEE0BAA6E1408720D5C17A8B72F64285F8D09396698480F70",
+        "size":  20850
+    },
+    {
+        "source":  "backend\\jena_adapter\\rdf_sync.py",
+        "installPath":  "backend\\jena_adapter\\rdf_sync.py",
+        "sha256":  "F6056A8538225BBEFD0DD91966AC04521466F734AF2E6281B65AC96C50B6A496",
+        "size":  16910
+    },
+    {
+        "source":  "backend\\mcp_server\\__init__.py",
+        "installPath":  "backend\\mcp_server\\__init__.py",
+        "sha256":  "0AB9A74E9C1561781DE08F110CB2B05DC054F78D757B0172C554CC1E194F8084",
+        "size":  113839
+    },
+    {
+        "source":  "backend\\neo4j_sync\\__init__.py",
+        "installPath":  "backend\\neo4j_sync\\__init__.py",
+        "sha256":  "12B90FFF2F82AA56B150605B7576851267EEC0D02EA1872716E48DB002A66DB9",
+        "size":  11796
+    },
+    {
+        "source":  "backend\\schemas\\project.py",
+        "installPath":  "backend\\schemas\\project.py",
+        "sha256":  "78EF782E5BA2905C901B23FAB65EDD8668E74A7C060AB28B92AD149107E6CBA7",
+        "size":  3220
+    },
+    {
+        "source":  "backend\\modeling_translator\\turtle_parser.py",
+        "installPath":  "backend\\modeling_translator\\turtle_parser.py",
+        "sha256":  "ABF9F637A98D753D96AE10453E84019A3CD542733DC86DCF5A0E1E7D95F9147E",
+        "size":  12603
+    },
+    {
+        "source":  "backend\\scripts\\migrate_jena_graphs.py",
+        "installPath":  "backend\\scripts\\migrate_jena_graphs.py",
+        "sha256":  "9532B192B8DA6F34806AEB0CA22206400AA0330A87BC3544628A24A194463941",
+        "size":  5563
+    },
+    {
+        "source":  "backend\\scripts\\visibility_migration_checklist.py",
+        "installPath":  "backend\\scripts\\visibility_migration_checklist.py",
+        "sha256":  "BD2B9EAB6F6F7CDFE2841AF0BD2D590D015B0B95D7F1650FBCD0C0829496778C",
+        "size":  6272
+    },
+    {
+        "source":  "frontend\\app.js",
+        "installPath":  "frontend\\app.js",
+        "sha256":  "5F30AF3FEE6C3957FDDC5C9EB211A826C36818E8B98EBEB5F0F9D198EF0BA34B",
+        "size":  540200
+    },
+    {
+        "source":  "frontend\\index.html",
+        "installPath":  "frontend\\index.html",
+        "sha256":  "CC2A1F48DF8E1B5A764B61E8204A233AD9F2F88F97278BF61A1B6D4518E0EDF9",
+        "size":  137157
+    },
+    {
+        "source":  "installer\\scripts\\install-deps.ps1",
+        "installPath":  "scripts\\install-deps.ps1",
+        "sha256":  "49374DE1B5F306B963E654FBB3A8FDB38235AE0B1FD55719FE47F470091FFE79",
+        "size":  53959
+    },
+    {
+        "source":  "installer\\scripts\\start-services.ps1",
+        "installPath":  "scripts\\start-services.ps1",
+        "sha256":  "CCAB978A69201FE1F32FAB4F65E13C11DD9C76710303D6290B8E0446CA8C736E",
+        "size":  23544
+    }
+]

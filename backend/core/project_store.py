@@ -38,11 +38,22 @@ class ProjectStore:
     def __init__(self) -> None:
         self._meta = JsonStore("projects")  # 项目列表存在 data_dir/projects.json
 
-    def create(self, payload: ProjectCreate, *, tenant_id: str | None = None) -> dict[str, Any]:
+    def create(self, payload: ProjectCreate, *, tenant_id: str | None = None,
+               owner: str | None = None) -> dict[str, Any]:
         rec = payload.model_dump()
         rec["id"] = Project.generate_id()
         rec["department"] = (rec.get("department") or "默认部门").strip() or "默认部门"
-        rec["tenant_id"] = tenant_id or "default"  # V2-06：项目即租户边界
+        # tenant_id【已停用】：保留落盘作存量迁移依据，不再参与任何判定
+        rec["tenant_id"] = tenant_id or "default"
+        # V2 可见性模型（2026-11-26）：新项目默认 private，创建者 = owner = project_admin
+        vis = rec.get("visibility") or "private"
+        rec["visibility"] = vis
+        rec["visibility_confirmed"] = True  # 新建项目可见性即显式确认，无需二次确认
+        rec["owner"] = owner or "dev"
+        rec["members"] = [{
+            "user": rec["owner"], "role": "project_admin",
+            "added_by": rec["owner"], "added_at": _now(),
+        }]
         rec["created_at"] = _now()
         rec["updated_at"] = rec["created_at"]
         self._meta.insert(rec)
@@ -78,6 +89,58 @@ class ProjectStore:
         if archive.exists():
             archive.unlink()
         return self._meta.delete(project_id)
+
+    # ------------------------------------------------------------------
+    # V2 可见性 / 成员 / owner 管理（2026-11-26）
+    # ------------------------------------------------------------------
+    def set_visibility(self, project_id: str, visibility: str,
+                       department: str | None = None) -> dict[str, Any] | None:
+        """变更项目可见性并置 confirmed（admin 确认/调整存量项目同走此路径）。"""
+        patch: dict[str, Any] = {"visibility": visibility, "visibility_confirmed": True}
+        if department is not None:
+            patch["department"] = department
+        return self.update(project_id, patch)
+
+    def set_owner(self, project_id: str, new_owner: str, actor: str) -> dict[str, Any] | None:
+        """转移 owner（private）：新 owner 升为 project_admin，原 owner 降级 editor。"""
+        rec = self.get(project_id) or {}
+        members = [dict(m) for m in (rec.get("members") or [])]
+        old_owner = rec.get("owner")
+        now = _now()
+        for m in members:
+            if m.get("user") == old_owner:
+                m["role"] = "editor"  # 原 owner 降级（T-P2：owner 转移后原 owner 降级）
+            if m.get("user") == new_owner:
+                m["role"] = "project_admin"
+                m["added_by"] = actor
+        if not any(m.get("user") == new_owner for m in members):
+            members.append({"user": new_owner, "role": "project_admin",
+                            "added_by": actor, "added_at": now})
+        return self.update(project_id, {"owner": new_owner, "members": members})
+
+    def add_member(self, project_id: str, username: str, role: str,
+                   actor: str) -> dict[str, Any] | None:
+        """private 项目加成员/调整成员角色（upsert 语义）。"""
+        rec = self.get(project_id) or {}
+        members = [dict(m) for m in (rec.get("members") or [])]
+        for m in members:
+            if m.get("user") == username:
+                m["role"] = role
+                m["added_by"] = actor
+                break
+        else:
+            members.append({"user": username, "role": role,
+                            "added_by": actor, "added_at": _now()})
+        return self.update(project_id, {"members": members})
+
+    def remove_member(self, project_id: str, username: str) -> dict[str, Any] | None:
+        """移除成员（同时供 auth.delete_user 级联清理调用）。"""
+        rec = self.get(project_id) or {}
+        members = [dict(m) for m in (rec.get("members") or [])]
+        kept = [m for m in members if m.get("user") != username]
+        if len(kept) == len(members):
+            return rec  # 非成员，无变更
+        return self.update(project_id, {"members": kept})
 
     # ------------------------------------------------------------------
     # 归档 / 恢复 / 统计

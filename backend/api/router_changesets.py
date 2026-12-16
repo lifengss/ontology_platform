@@ -29,9 +29,11 @@ from modeling_translator import validate_business_layer
 from schemas.changesets import AttributeDeprecate, ChangesetCreate, RejectBody, RollbackBody
 from tenant import (
     current_user,
+    effective_sharing,
     ensure_project_access,
     ensure_schema_visible,
     ensure_schema_write,
+    ontology_owner,
 )
 
 router = APIRouter(tags=["changesets"])
@@ -330,8 +332,37 @@ def get_changeset(changeset_id: str, request: Request,
     return success(cs)
 
 
+def _self_approve_allowed(user: Optional[dict[str, Any]], ont: dict[str, Any]) -> bool:
+    """owner 自审豁免：提交人 == 本体 owner 且本体 private 且未共享时，允许自审。
+
+    模型开发场景（owner 自改私有模型）须能自审，避免「提交人不能审批自己的变更单」
+    把 owner 的私有模型自改自审卡死。判据用**本体 owner**（ontology_owner，
+    = owner or created_by），与 fusion 签字口径一致（fusion.py:_check_signer 仅 owner 缺位
+    才 admin 代行）。已共享（public/project/department）或 shared_with 非空、或非 owner
+    本人，一律不豁免，维持 TC-07-08 不可代签。
+    """
+    if user is None:
+        return False
+    if user.get("username") != ontology_owner(ont):
+        return False
+    if effective_sharing(ont) != "private":
+        return False
+    if ont.get("shared_with"):
+        return False
+    return True
+
+
 def _review_allowed(request: Request, project_id: str, cs: dict[str, Any]) -> str:
-    """审批人判定：review 动作（admin/reviewer 或 grant）＋非提交人本人＋schema 可见。"""
+    """审批人判定：review 动作（admin/reviewer 或 grant）＋非提交人本人（owner 私有自审豁免）＋schema 可见。
+
+    豁免（Check2）：提交人 == 本体 owner 且本体 private 且未共享时，豁免「提交人不能审批
+    自己的变更单（TC-07-08 不可代签）」——模型开发自改自审场景。
+    注意：豁免**只覆盖 Check2（自审禁令）**，不豁免 Check1（review 动作门禁）。普通
+    modeler 默认无 review 能力，会在鉴权中间件层（approve 端点须 review 动作）或 Check1
+    被拒；获得 review 能力（reviewer 角色 / grant）后，owner 自审私有模型方可自审。
+    其余场景（非 owner / 已共享 public|project|department / shared_with 非空）维持不可代签。
+    与 fusion 签字口径一致（fusion.py:_check_signer：owner 本人签自己那份放行）。
+    """
     import auth as auth_svc
     if not auth_svc.auth_enabled():
         return "-"
@@ -348,6 +379,16 @@ def _review_allowed(request: Request, project_id: str, cs: dict[str, Any]) -> st
                                       detail={"reason": "no_review_action", "role": user.get("role")})
         raise ApiError("FORBIDDEN", "无审批权限（需 review 角色/授权）", http_status=403)
     if user.get("username") == cs.get("submitted_by"):
+        if _self_approve_allowed(user, rec):
+            # owner 私有自审豁免（TC-07-08 边界细化）：提交人即本体 owner 且本体私有未共享
+            audit_svc.record_from_request(request, "changeset_self_approved", project_id=project_id,
+                                          tenant_id=_tenant_id(user),
+                                          target_type="changeset", target_id=cs["id"],
+                                          target_name=rec.get("name", ""),
+                                          detail={"reason": "owner_private_self_approval",
+                                                  "role": user.get("role"),
+                                                  "ontology_id": cs["ontology_id"]})
+            return user.get("username", "-")
         audit_svc.record_from_request(request, "changeset_review_denied", project_id=project_id,
                                       tenant_id=_tenant_id(user),
                                       target_type="changeset", target_id=cs["id"],

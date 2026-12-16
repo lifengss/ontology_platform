@@ -48,6 +48,13 @@ CREATE INDEX IF NOT EXISTS idx_instance_records_project_obj
     ON instance_records (project_id, object_type);
 CREATE INDEX IF NOT EXISTS idx_instance_records_project_id
     ON instance_records (project_id, id);
+-- P3 存储加固：RLS 兜底——应用层漏过滤时数据库层按连接绑定项目隔离。
+-- 注意：RLS 默认不约束表 owner（superuser 恒绕过）；生产应以非 owner 角色连接（可再加 FORCE）。
+-- 策略引用 current_setting('app.project_id', true)（missing_ok）：未绑定会话 → NULL → 0 行（fail-closed）。
+ALTER TABLE instance_records ENABLE ROW LEVEL SECURITY;
+DROP POLICY IF EXISTS instance_records_project_isolation ON instance_records;
+CREATE POLICY instance_records_project_isolation ON instance_records
+    USING (project_id = current_setting('app.project_id', true));
 """
 
 
@@ -78,7 +85,17 @@ class PgInstanceStore(InstanceStore):
             # 由调用方（health/caller）决定是否降级。
 
     def _connect(self):
-        return psycopg2.connect(self._dsn)
+        conn = psycopg2.connect(self._dsn)
+        # P3：连接层绑定当前项目（RLS 策略引用值）。
+        # 用 session 级（is_local=false）：本 store 每操作短连接、用完即弃，
+        # session 级即"每连接"，无跨项目串用；若用事务级（true）commit 后回退 NULL → RLS 0 行。
+        try:
+            with conn.cursor() as cur:
+                cur.execute("SELECT set_config('app.project_id', %s, false)", (self._project_id,))
+            conn.commit()
+        except Exception as e:  # noqa: BLE001
+            logger.warning("set_config app.project_id 失败（DSN 为表 owner 时 RLS 自动绕过，可继续）: %s", e)
+        return conn
 
     # ------------------------------------------------------------------ #
     # insert

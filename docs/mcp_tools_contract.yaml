@@ -4,6 +4,8 @@
 # 2026-10-28 修订：ontology_id 统一接受本体名称或 32 位 ID（名称解析，P0-1）；
 # ontology_query 留空 ontology_id → 返回已发布本体清单（P2-①）；
 # instance_get.fields 为逗号分隔字符串（数组兼容，与 mcp_stdio_bridge.py 对齐，P1）。
+# 2026-12-14 修订（§94）：新增 instance_upsert（按业务主键批量 upsert 写回，side_effect=true）；
+# instance_get 增 key_value 过滤（按 stable_key 值精确定位）。工具全集 13→14。
 
 ontology_query:
   reads: [本体TBox, 实例ABox]
@@ -23,8 +25,20 @@ instance_get:
   reads: [实例ABox]
   writes: []
   preconditions: ["实例存在", "本体已发布"]
-  postconditions: ["返回实例及其溯源标记（含外部MCP来源着色）", "分页元信息 total/offset/limit/has_more/count（fields 逗号分隔投影）"]
+  postconditions: ["返回实例及其溯源标记（含外部MCP来源着色）", "分页元信息 total/offset/limit/has_more/count（fields 逗号分隔投影）",
+                   "key_value 可按对象业务主键（stable_key）值精确定位，避免为找单条记录而全量翻页"]
   side_effect: false
+
+# 按业务主键批量 upsert（MCP 实例级写回，2026-12-14 §94 修复：消除"刷新基线须全量拉取"）
+instance_upsert:
+  reads: [实例ABox, 本体TBox（stable_key/属性定义/校验）]
+  writes: [实例ABox（按 stable_key 合并更新或新增）, 实例变更审计, 能力结果 stale 标记]
+  preconditions: ["本体已发布", "对象已定义 stable_key（业务主键）", "items 非空且 ≤500 条",
+                  "仅适用于上传型实例（源连接型实例被跳过并提示）"]
+  postconditions: ["逐行 op=update/create/skipped 摘要＋变更字段（不返回全量实例，防上下文溢出）",
+                   "dry_run=true 仅试算不落库", "replace=true 整体替换（清空未携带字段）",
+                   "写入后命中的能力结果标记 stale（可用 capability_call 重算）"]
+  side_effect: true
 
 # 以下为 VS8 Action 回写类（有副作用，需 human_required）
 action_invoke:

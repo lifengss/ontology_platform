@@ -261,7 +261,7 @@
       </button>
     </div>
     <div class="flex items-center gap-2 text-xs">
-      <span class="text-slate-500" title="所属部门：筛选项目空间（项目归属的业务部门）">部门</span>
+      <span class="text-slate-500" title="所属部门：服务端隔离边界——非管理员用户仅能看到/编辑本部门的项目（HF-15）">部门</span>
       <select id="departmentSelect" onchange="setDepartment(this.value)" title="所属部门（筛选项目空间）"
         class="bg-[#0f1627] border border-slate-700/60 rounded px-2 py-1 text-xs text-slate-300"></select>
       <span class="text-slate-500" title="项目空间（顶层隔离单元）">项目</span>
@@ -395,8 +395,13 @@
           </div>
           <div id="projectForm" class="hidden mb-3 p-3 rounded-lg border border-slate-700/60 bg-slate-900/40 grid grid-cols-12 gap-2">
             <input id="newProjectName" class="col-span-3" placeholder="项目名称（必填）" />
-            <input id="newProjectDepartment" class="col-span-3" placeholder="所属部门（默认：默认部门）" />
-            <input id="newProjectDesc" class="col-span-4" placeholder="项目描述（可选）" />
+            <input id="newProjectDepartment" class="col-span-2" placeholder="所属部门（默认：默认部门）" />
+            <select id="newProjectVisibility" class="col-span-2 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-sm" title="V2 可见性：私有=仅成员（创建者自动为管理员）；部门=本部门全员可见（按项目内角色读写）；全员=全平台只读">
+              <option value="private">私有（仅成员）</option>
+              <option value="department">部门（需指定部门）</option>
+              <option value="company">全员（只读）</option>
+            </select>
+            <input id="newProjectDesc" class="col-span-3" placeholder="项目描述（可选）" />
             <div class="col-span-2 flex gap-2">
               <button class="btn flex-1" type="button" onclick="submitNewProject()">创建</button>
               <button class="btn secondary flex-1" type="button" onclick="toggleProjectForm(false)">取消</button>
@@ -410,6 +415,7 @@
                   <th class="p-1 text-left">项目ID</th>
                   <th class="p-1 text-left">所属部门</th>
                   <th class="p-1 text-left">状态</th>
+                  <th class="p-1 text-left">可见性</th>
                   <th class="p-1 text-left">本体数</th>
                   <th class="p-1 text-left">实例数</th>
                   <th class="p-1 text-left">MCP</th>
@@ -568,7 +574,10 @@
               <button class="btn secondary" onclick="validateOntology()">校验</button>
               <button class="btn secondary" onclick="openDraftDiffReview()">差异审核</button>
               <button class="btn secondary" onclick="exportOntology()">导出 TTL</button>
+              <button class="btn secondary" onclick="exportBundle()">导出模型包</button>
+              <button class="btn secondary" onclick="$('importModelFile').click()">导入</button>
               <button class="btn secondary" onclick="viewGraph()">看图谱</button>
+              <input type="file" id="importModelFile" accept=".ttl,.json" style="display:none" onchange="onImportModelFile(this)">
               <button class="btn danger" onclick="deleteCurrentOntology()">删除</button>
             </div>
           </div>
@@ -625,6 +634,10 @@
                 <button class="btn" onclick="uploadIngestFile()">上传生成候选</button>
                 <button class="btn secondary" onclick="downloadIngestTemplate()">下载模板</button>
               </div>
+            </div>
+            <div class="mb-3">
+              <label>套用映射模板 <span class="text-slate-500">（导入审批通过后自动沉淀 field_map；重复导入同源表直接套用）</span></label>
+              <select id="ingestTplSelect" class="w-full" onchange="applyIngestTemplate()"><option value="">— 不套用 —</option></select>
             </div>
             <p class="text-xs text-slate-500 mb-4">Excel 表头建议与对象属性 ID 保持一致，未匹配列会被忽略。导入后到「导入与审核」页的「候选审核」确认再入库。</p>
             <h4 class="text-sm font-medium mb-2">② 粘贴记录 / LLM 文本抽取</h4>
@@ -895,6 +908,12 @@
           <h3 class="font-medium mb-1">field_map 来源盘点</h3>
           <div class="text-xs text-slate-500 mb-2">explicit = 连接显式配置；dictionary = 由字典词条绑定生成。同一数据源，入库与查询行为一致；改字典即同时改两个方向。</div>
           <div id="dictFmSources" class="text-xs text-slate-300 space-y-1">加载中…</div>
+        </div>
+        <div class="card p-4 mt-4">
+          <h3 class="font-medium mb-1">映射模板 <span class="text-xs font-normal text-slate-500">（HF-14）</span></h3>
+          <div class="text-xs text-slate-500 mb-2">导入审批通过后自动沉淀「源表字段 → 本体属性」的 field_map，随项目归属（mapping_templates 资产）。重复导入同源表可在导入页套用；能力执行时 lookup 维度值先过字典别名归一化（值级别名 → 标准值；miss 不改变行为，变更即时生效、不产生能力新版本）。注意边界：值级别名（什么叫什么）进字典；计算口径（怎么算）留在能力表达式。</div>
+          <div id="dictTplEditor" class="hidden mb-2 border border-slate-700/60 rounded-lg p-2 bg-slate-900/40"></div>
+          <div id="dictTplBody" class="text-xs text-slate-300 space-y-1">加载中…</div>
         </div>
       </div>
       <div class="col-span-12">
@@ -1647,6 +1666,11 @@
       <div class="col-span-12 lg:col-span-8 flex flex-col gap-4">
         <div id="settingsLlm" class="card p-4">
           <h3 class="font-medium mb-3">LLM Endpoint 设置</h3>
+          <div class="flex gap-2 mb-2" id="llmScopeBar">
+            <button class="subtab active" id="llmScopeUser" onclick="switchLlmScope('user')">我的 LLM（个人独立配置）</button>
+            <button class="subtab" id="llmScopePlatform" onclick="switchLlmScope('platform')" style="display:none">平台默认（管理员）</button>
+          </div>
+          <div id="llmScopeHint" class="text-xs text-slate-500 mb-3"></div>
           <div class="grid grid-cols-2 gap-3 mb-3">
             <div><label>Provider</label>
               <select id="llmProvider" class="w-full">
@@ -1861,6 +1885,6 @@
     </div>
     <div id="taskPanelBody" class="task-body"></div>
   </div>
-  <script src="app.js?v=20261119d"></script>
+  <script src="app.js?v=20261126a"></script>
 </body>
 </html>

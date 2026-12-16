@@ -1,0 +1,1890 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>格物 Lattice（企业业务本体平台）· Beta V2.0</title>
+  <script>/* 主题（默认深色）：首帧前从 localStorage 读取，避免刷新闪屏；切换按钮在顶栏左上角与登录页左上角 */
+  (function(){try{if(localStorage.getItem('lattice_theme')==='light'){document.documentElement.setAttribute('data-theme','light');}}catch(e){}})();</script>
+  <!-- 依赖库本地化（vendor/）：原 CDN（cdn.tailwindcss.com / d3js.org）在企业内网不可达，
+       且 head 同步脚本会阻塞 DCL 导致整页加载挂起。本地化后离线可用、加载确定。
+       d3 v7.9.0（jsdelivr 同版本）；tailwind Play CDN 3.4.17。 -->
+  <script src="assets/vendor/tailwindcss.js?v=20261111a"></script>
+  <script src="assets/vendor/d3.v7.min.js?v=20261111a"></script>
+  <style>
+    /* ---------- V2-05 登录与权限矩阵（不依赖 Tailwind CDN，离线可用） ---------- */
+    .op-hidden { display: none !important; }
+    .op-login-wrap { position: fixed; inset: 0; z-index: 9999; display: flex; align-items: center; justify-content: center; background: radial-gradient(circle at 30% 20%, #1c2b52 0%, #0b1020 60%); }
+    .op-login-card { width: 370px; background: #121a2e; border: 1px solid #2a365e; border-radius: 14px; padding: 28px; box-shadow: 0 24px 70px rgba(0,0,0,.5); }
+    .op-login-input { width: 100%; background: #0f1627; border: 1px solid #2a365e; border-radius: 8px; padding: 9px 11px; color: #e6ecff; font-size: 13px; margin-top: 6px; }
+    .op-login-label { font-size: 12px; color: #94a3b8; display: block; margin-top: 14px; }
+    :root { --bg:#0b1020; --panel:#121a2e; --card:#161f36; --border:#2a365e; --accent:#4f8cff; --ok:#34d399; --bad:#f87171; --text:#e6ecff; --muted:#94a3b8;
+      /* 画布/图谱（SVG 走 CSS 变量，切主题免重渲染） */
+      --graph-edge:#64748b; --graph-edge-label:#94a3b8; --graph-label-fill:#e2e8f0; --graph-label-stroke:#0f172a;
+      --tree-node-bg:#0f172a; --tree-node-bg-missing:#1e293b; --tree-node-text:#e2e8f0; --tree-node-text-missing:#94a3b8;
+      --orch-edge:#64748b; --orch-edge-sel:#38bdf8; }
+    /* ---------- 浅色主题（顶栏左上角太阳/月亮按钮切换，localStorage 持久化） ---------- */
+    html[data-theme="light"] { --bg:#f3f5f9; --panel:#ffffff; --card:#f8fafc; --border:#e2e8f0; --accent:#2563eb; --ok:#059669; --bad:#dc2626; --text:#1e293b; --muted:#64748b;
+      --graph-edge:#94a3b8; --graph-edge-label:#64748b; --graph-label-fill:#1e293b; --graph-label-stroke:#ffffff;
+      --tree-node-bg:#ffffff; --tree-node-bg-missing:#f1f5f9; --tree-node-text:#334155; --tree-node-text-missing:#64748b;
+      --orch-edge:#94a3b8; --orch-edge-sel:#0284c7; }
+    /* 组件级硬编码暗色 → 浅色覆盖 */
+    [data-theme="light"] .op-login-wrap { background: radial-gradient(circle at 30% 20%, #dbeafe 0%, #f3f5f9 60%); }
+    [data-theme="light"] .op-login-card { background:#fff; border-color:#dbe2ec; box-shadow:0 24px 70px rgba(15,23,42,.14); }
+    [data-theme="light"] .op-login-input { background:#f8fafc; border-color:#dbe2ec; color:#1e293b; }
+    [data-theme="light"] .op-login-label { color:#64748b; }
+    [data-theme="light"] #loginError { color:#dc2626 !important; }
+    [data-theme="light"] .btn.secondary { background:#eef2f7; color:#1e293b; }
+    [data-theme="light"] input, [data-theme="light"] textarea, [data-theme="light"] select { background:#fff; border-color:#dbe2ec; color:#1e293b; }
+    [data-theme="light"] .ls-trigger { background:#fff; }
+    [data-theme="light"] .ls-opt { border-bottom-color: rgba(203,213,225,.55); }
+    [data-theme="light"] .ls-opt:hover { background:rgba(37,99,235,.07); }
+    [data-theme="light"] .ls-opt.selected { background:rgba(37,99,235,.12); }
+    [data-theme="light"] .object-card { background:#f8fafc; }
+    [data-theme="light"] pre, [data-theme="light"] .tut-md pre, [data-theme="light"] .tut-md code { background:#f1f5f9; }
+    [data-theme="light"] .tut-md th { background:#f1f5f9; color:#334155; }
+    [data-theme="light"] .tut-md h3 { color:#1d4ed8; }
+    [data-theme="light"] .tut-md blockquote { color:#334155; }
+    [data-theme="light"] .graph-tooltip { background:rgba(255,255,255,.97); color:#1e293b; border-color:#dbe2ec; }
+    [data-theme="light"] .toast { color:#1e293b; }
+    [data-theme="light"] .toast.info { background:#dbeafe; border-color:#bfdbfe; }
+    [data-theme="light"] .toast.ok { background:#d1fae5; border-color:#a7f3d0; color:#065f46; }
+    [data-theme="light"] .toast.err { background:#fee2e2; border-color:#fecaca; color:#991b1b; }
+    [data-theme="light"] .badge { background:#eef2f7; }
+    [data-theme="light"] .badge.draft { color:#92400e; border-color:#fde68a; background:#fef3c7; }
+    [data-theme="light"] .badge.active { color:#065f46; border-color:#a7f3d0; background:#d1fae5; }
+    [data-theme="light"] .badge.slate { color:#475569; border-color:#cbd5e1; background:#e2e8f0; }
+    [data-theme="light"] .badge.green { color:#065f46; border-color:#a7f3d0; background:#d1fae5; }
+    [data-theme="light"] .pk-badge { color:#b45309; }
+    [data-theme="light"] .tab, [data-theme="light"] .subtab { color:var(--muted); }
+    [data-theme="light"] .tab:hover, [data-theme="light"] .tab.active, [data-theme="light"] .tut-toc a:hover, [data-theme="light"] .tut-toc a.on { background:rgba(37,99,235,.08); }
+    [data-theme="light"] .tab.active { background:rgba(37,99,235,.10); }
+    [data-theme="light"] .tut-toc a.on { background:rgba(37,99,235,.14); }
+    [data-theme="light"] .tut-img { box-shadow:0 6px 20px rgba(15,23,42,.10); }
+    /* 浅色主题顶栏（logo 横框）：浅色半透明磨砂（弱化对比、不突兀）；白色文字 logo 反色为深色；顶栏文字沿用全局浅色映射（id+attr 特异性高于单类） */
+    [data-theme="light"] #appHeader { background:rgba(255,255,255,.62); backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px); border-color:rgba(203,213,225,.9); }
+    /* 浅色主题 logo：切品牌蓝版（assets/logo-inspur-light.png，用户指定官方素材）；深色主题保持白色版 */
+    #brandLogoLight { display:none; }
+    [data-theme="light"] #brandLogo { display:none; }
+    [data-theme="light"] #brandLogoLight { display:inline-block; }
+    [data-theme="light"] #appHeader .bg-slate-700\/60 { background-color:rgba(100,116,139,.35); }
+    /* 浅色主题编排画布（容器背景为内联样式，需 !important 覆盖）：浅灰底＋浅点阵，节点/连线已走 --orch-* 变量自动适配 */
+    [data-theme="light"] #orchCanvas { background-color:#f1f5f9 !important; background-image:radial-gradient(circle, rgba(100,116,139,.30) 1px, transparent 1px) !important; }
+    /* Tailwind 工具类暗色值 → 浅色映射（内联模板类名固定集；特异性 [data-theme]+class 高于 CDN 生成的单类） */
+    [data-theme="light"] .text-slate-200, [data-theme="light"] .hover\:text-slate-200:hover { color:#334155; }
+    [data-theme="light"] .text-slate-300 { color:#1e293b; }
+    [data-theme="light"] .text-slate-400 { color:#475569; }
+    [data-theme="light"] .hover\:text-slate-400:hover { color:#334155; }
+    [data-theme="light"] .text-slate-500 { color:#64748b; }
+    [data-theme="light"] .text-slate-600 { color:#94a3b8; }
+    [data-theme="light"] .border-slate-700 { border-color:#dbe2ec; }
+    [data-theme="light"] .border-slate-700\/40 { border-color:rgba(203,213,225,.45); }
+    [data-theme="light"] .border-slate-700\/50 { border-color:rgba(203,213,225,.6); }
+    [data-theme="light"] .border-slate-700\/60 { border-color:rgba(203,213,225,.75); }
+    [data-theme="light"] .border-slate-800 { border-color:#e2e8f0; }
+    [data-theme="light"] .border-slate-800\/60 { border-color:rgba(226,232,240,.85); }
+    [data-theme="light"] .border-slate-600 { border-color:#cbd5e1; }
+    [data-theme="light"] .border-slate-500 { border-color:#94a3b8; }
+    [data-theme="light"] .border-slate-300 { border-color:#94a3b8; }
+    [data-theme="light"] .hover\:border-slate-700:hover { border-color:#94a3b8; }
+    [data-theme="light"] .hover\:border-slate-600:hover { border-color:#94a3b8; }
+    [data-theme="light"] .hover\:border-slate-500:hover { border-color:#64748b; }
+    [data-theme="light"] .bg-slate-900 { background-color:#ffffff; }
+    [data-theme="light"] .bg-slate-900\/30 { background-color:rgba(255,255,255,.72); }
+    [data-theme="light"] .bg-slate-900\/40 { background-color:rgba(255,255,255,.82); }
+    [data-theme="light"] .bg-slate-900\/50 { background-color:rgba(255,255,255,.9); }
+    [data-theme="light"] .bg-slate-900\/60 { background-color:rgba(255,255,255,.95); }
+    [data-theme="light"] .bg-slate-800 { background-color:#f1f5f9; }
+    [data-theme="light"] .bg-slate-800\/30 { background-color:rgba(226,232,240,.45); }
+    [data-theme="light"] .bg-slate-800\/40 { background-color:rgba(226,232,240,.6); }
+    [data-theme="light"] .bg-slate-800\/60 { background-color:rgba(226,232,240,.85); }
+    [data-theme="light"] .bg-slate-800\/90 { background-color:rgba(241,245,249,.97); }
+    [data-theme="light"] .bg-slate-700 { background-color:#e2e8f0; }
+    [data-theme="light"] .bg-slate-700\/60 { background-color:rgba(226,232,240,.85); }
+    [data-theme="light"] .bg-slate-600\/20 { background-color:rgba(148,163,184,.18); }
+    [data-theme="light"] .bg-slate-600\/40 { background-color:rgba(148,163,184,.35); }
+    [data-theme="light"] .bg-slate-500 { background-color:#cbd5e1; }
+    [data-theme="light"] .bg-slate-500\/20 { background-color:rgba(148,163,184,.25); }
+    [data-theme="light"] .bg-slate-400 { background-color:#94a3b8; }
+    [data-theme="light"] .bg-slate-300 { background-color:#cbd5e1; }
+    [data-theme="light"] .hover\:bg-slate-800\/30:hover { background-color:rgba(148,163,184,.16); }
+    [data-theme="light"] .hover\:bg-slate-800\/40:hover { background-color:rgba(148,163,184,.24); }
+    [data-theme="light"] .hover\:bg-slate-800\/60:hover { background-color:rgba(148,163,184,.35); }
+    [data-theme="light"] .hover\:bg-slate-900\/40:hover { background-color:rgba(100,116,139,.2); }
+    [data-theme="light"] .hover\:bg-slate-700\/50:hover { background-color:rgba(148,163,184,.3); }
+    [data-theme="light"] .bg-\[\#0f1627\] { background-color:#ffffff; }
+    /* 语义色：暗色主题用 200~400 浅调，浅色主题映射到 600~700 深调保证对比度 */
+    [data-theme="light"] .text-rose-200 { color:#f43f5e; }
+    [data-theme="light"] .text-rose-300, [data-theme="light"] .text-rose-400, [data-theme="light"] .hover\:text-rose-300:hover { color:#e11d48; }
+    [data-theme="light"] .text-amber-200 { color:#f59e0b; }
+    [data-theme="light"] .text-amber-300 { color:#b45309; }
+    [data-theme="light"] .text-amber-400, [data-theme="light"] .text-amber-400\/90 { color:#d97706; }
+    [data-theme="light"] .text-emerald-300 { color:#047857; }
+    [data-theme="light"] .text-emerald-400 { color:#059669; }
+    [data-theme="light"] .hover\:text-emerald-300:hover { color:#047857; }
+    [data-theme="light"] .hover\:text-emerald-400:hover { color:#059669; }
+    [data-theme="light"] .text-red-400 { color:#dc2626; }
+    [data-theme="light"] .text-blue-300 { color:#1d4ed8; }
+    [data-theme="light"] .text-blue-400, [data-theme="light"] .text-blue-500 { color:#2563eb; }
+    [data-theme="light"] .text-sky-300, [data-theme="light"] .text-sky-400, [data-theme="light"] .text-sky-500 { color:#0284c7; }
+    [data-theme="light"] .hover\:text-sky-400:hover { color:#0284c7; }
+    [data-theme="light"] .text-cyan-400 { color:#0e7490; }
+    [data-theme="light"] .text-purple-300, [data-theme="light"] .text-purple-400, [data-theme="light"] .text-violet-400 { color:#7c3aed; }
+    [data-theme="light"] .text-indigo-300 { color:#4338ca; }
+    [data-theme="light"] .text-lime-300 { color:#4d7c0f; }
+    [data-theme="light"] .text-green-500 { color:#16a34a; }
+    /* 主题切换按钮（顶栏左上角＋登录页左上角） */
+    .theme-btn { display:inline-flex; align-items:center; justify-content:center; width:30px; height:30px; border-radius:8px; border:1px solid var(--border); background:transparent; color:var(--muted); cursor:pointer; transition:all .15s ease; flex-shrink:0; }
+    .theme-btn:hover { color:var(--text); border-color:var(--accent); background:rgba(79,140,255,.10); }
+    .theme-btn svg { width:17px; height:17px; display:none; }
+    .theme-btn-float { position:absolute; top:18px; left:18px; z-index:5; background:var(--panel); box-shadow:0 4px 14px rgba(0,0,0,.18); }
+    [data-theme="light"] .theme-btn-float { box-shadow:0 4px 14px rgba(15,23,42,.10); }
+    body { background: var(--bg); color: var(--text); font-family: system-ui, "PingFang SC", sans-serif; }
+    .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; }
+    .btn { background: var(--accent); color: #fff; padding: 6px 12px; border-radius: 8px; font-size: 13px; border: none; cursor: pointer; }
+    .btn:disabled { opacity: .5; cursor: not-allowed; }
+    .btn.secondary { background: #1e293b; border: 1px solid var(--border); }
+    .btn.success { background: #059669; }
+    .btn.danger { background: #dc2626; }
+    .ok { color: var(--ok); } .bad { color: var(--bad); }
+    .tab { padding: 8px 14px; margin-bottom: 2px; border-left: 2px solid transparent; color: var(--muted); cursor: pointer; border-radius: 0 6px 6px 0; font-size: 13px; transition: all .15s ease; }
+    .tab:hover { color: var(--text); background: rgba(79,140,255,.06); }
+    .tab.active { color: var(--text); border-left-color: var(--accent); background: rgba(79,140,255,.10); font-weight: 500; }
+    .tab.tab-disabled { opacity: .45; cursor: not-allowed; }
+    .tab.tab-disabled:hover { background: transparent; color: var(--muted); }
+    /* ---------- 使用教程 ---------- */
+    .tut-toc-h { font-size: 11px; color: #64748b; margin: 10px 4px 2px; }
+    .tut-part-h { font-size: 10.5px; color: var(--accent); font-weight: 600; letter-spacing: .5px; margin: 12px 4px 3px; }
+    .tut-toc a { display: flex; gap: 6px; align-items: baseline; padding: 5px 8px; border-radius: 6px; color: var(--muted); font-size: 12.5px; cursor: pointer; }
+    .tut-toc a:hover { background: rgba(79,140,255,.08); color: var(--text); }
+    .tut-toc a.on { background: rgba(79,140,255,.16); color: var(--text); }
+    .tut-toc a .n { color: #64748b; font-size: 11px; min-width: 14px; text-align: right; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .tut-toc a.on .n { color: var(--accent); }
+    .tut-img { display: block; max-width: 100%; border: 1px solid var(--border); border-radius: 10px; margin: 10px 0 2px; box-shadow: 0 6px 20px rgba(0,0,0,.35); }
+    .tut-cap { font-size: 11px; color: var(--muted); text-align: center; margin-bottom: 12px; }
+    .tut-nav { display: flex; justify-content: space-between; align-items: center; margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--border); }
+    .tut-ver { margin-top: 8px; font-size: 11px; color: #64748b; text-align: right; }
+    .tut-md h1 { font-size: 18px; margin: 0 0 12px; }
+    .tut-md h2 { font-size: 16px; margin: 22px 0 8px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
+    .tut-md h3 { font-size: 14px; margin: 16px 0 6px; color: #bfdbfe; }
+    .tut-md p { font-size: 13px; line-height: 1.75; margin: 8px 0; }
+    .tut-md ul, .tut-md ol { font-size: 13px; line-height: 1.7; margin: 8px 0 8px 20px; }
+    .tut-md li { margin: 3px 0; }
+    .tut-md table { width: 100%; border-collapse: collapse; margin: 10px 0; font-size: 12px; }
+    .tut-md th, .tut-md td { border: 1px solid var(--border); padding: 5px 8px; text-align: left; vertical-align: top; }
+    .tut-md th { background: #0f1627; color: #cbd5e1; font-weight: 600; }
+    .tut-md code { background: #0b1222; border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; font-size: 11.5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .tut-md pre { margin: 10px 0; background: #0b1222; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; overflow: auto; }
+    .tut-md pre code { border: none; padding: 0; background: transparent; font-size: 11.5px; line-height: 1.6; }
+    .tut-md blockquote { border-left: 3px solid var(--accent); background: rgba(79,140,255,.07); padding: 8px 12px; margin: 10px 0; border-radius: 0 8px 8px 0; font-size: 12.5px; line-height: 1.7; color: #cbd5e1; }
+    .tut-md blockquote.warn { border-left-color: #f59e0b; background: rgba(245,158,11,.08); }
+    .tut-md hr { border: none; border-top: 1px solid var(--border); margin: 16px 0; }
+    .tut-md a { color: var(--accent); text-decoration: underline; }
+    pre { background: #0b1222; border: 1px solid var(--border); border-radius: 8px; padding: 10px; overflow: auto; max-height: 320px; font-size: 12px; }
+    input, textarea, select { background: #0b1222; border: 1px solid var(--border); color: var(--text); border-radius: 6px; padding: 6px 8px; font-size: 13px; }
+    label { font-size: 12px; color: var(--muted); display: block; margin-bottom: 4px; }
+    .graph-tooltip { position: absolute; background: rgba(15,23,42,.95); border: 1px solid var(--border); padding: 6px 10px; border-radius: 6px; font-size: 12px; pointer-events: none; opacity: 0; transition: opacity .15s; }
+    /* GAP-12 图谱筛选 chips */
+    .gchip { padding: 2px 10px; border-radius: 9999px; border: 1px solid var(--border); font-size: 11px; color: var(--muted); cursor: pointer; user-select: none; }
+    .gchip.on { background: rgba(79,140,255,.18); border-color: #4f8cff; color: #7aa8ff; }
+    [data-theme="light"] .gchip.on { background: #dbeafe; color: #1d4ed8; border-color: #93c5fd; }
+    .toast { position: fixed; bottom: 16px; right: 16px; min-width: 260px; max-width: 420px; padding: 12px 14px; border-radius: 10px; color: #fff; font-size: 13px; z-index: 50; box-shadow: 0 8px 24px rgba(0,0,0,.35); animation: slideIn .25s ease; border: 1px solid var(--border); white-space: pre-line; }
+    @keyframes slideIn { from { transform: translateX(120%); opacity: 0; } to { transform: translateX(0); opacity: 1; } }
+    .toast.info { background: #1e3a8a; } .toast.ok { background: #065f46; } .toast.err { background: #991b1b; }
+    /* GAP-11：后台任务面板（左下 fixed，与右下 toast 错开） */
+    .task-panel { position: fixed; left: 16px; bottom: 16px; width: 360px; max-width: calc(100vw - 32px); z-index: 49; background: #0f1627; border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.4); font-size: 13px; overflow: hidden; }
+    .task-head { display: flex; align-items: center; justify-content: space-between; padding: 9px 12px; border-bottom: 1px solid var(--border); }
+    .task-title { font-weight: 600; font-size: 13px; }
+    .task-badge { font-size: 11px; color: #93c5fd; background: rgba(79,140,255,.15); border-radius: 8px; padding: 1px 7px; margin-left: 6px; }
+    .task-head-actions { display: flex; gap: 6px; }
+    .task-btn { padding: 2px 8px; font-size: 12px; border-radius: 5px; background: rgba(148,163,184,.12); border: 1px solid var(--border); color: var(--muted); cursor: pointer; }
+    .task-btn:hover { background: rgba(79,140,255,.18); color: var(--text); border-color: var(--accent); }
+    .task-body { max-height: 44vh; overflow-y: auto; padding: 8px; }
+    .task-item { padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; margin-bottom: 8px; background: #0b1222; }
+    .task-item:last-child { margin-bottom: 0; }
+    .task-top { display: flex; align-items: center; gap: 8px; }
+    .task-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12.5px; }
+    .task-x { border: none; background: none; color: #64748b; font-size: 14px; line-height: 1; cursor: pointer; padding: 0 2px; }
+    .task-x:hover { color: var(--bad); }
+    .task-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+    .task-dot.run { background: #3b82f6; animation: taskPulse 1.2s infinite; }
+    .task-dot.ok { background: #10b981; }
+    .task-dot.bad { background: #ef4444; }
+    .task-dot.dim { background: #64748b; }
+    @keyframes taskPulse { 0%,100% { opacity: 1; } 50% { opacity: .35; } }
+    .task-meta { font-size: 11.5px; color: var(--muted); margin: 4px 0 0 16px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .task-bar { height: 4px; border-radius: 2px; background: rgba(148,163,184,.15); margin: 6px 0 0 16px; overflow: hidden; }
+    .task-bar i { display: block; height: 100%; background: var(--accent); border-radius: 2px; transition: width .4s ease; }
+    [data-theme="light"] .task-panel { background: #fff; }
+    [data-theme="light"] .task-item { background: #f8fafc; }
+    .subtab { padding: 6px 12px; border-radius: 6px; font-size: 12px; color: var(--muted); cursor: pointer; }
+    .subtab.active { background: var(--accent); color: #fff; }
+    .object-card { border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-bottom: 10px; background: #0f1627; }
+    .remove-btn { color: var(--bad); font-size: 12px; cursor: pointer; }
+    /* 主键实时标记徽标（🔑 命中行）与属性/关系/对象上移下移小按钮 */
+    .pk-badge { font-size: 10px; color: #fbbf24; white-space: nowrap; font-weight: 600; }
+    .pk-rule { line-height: 1.5; }
+    .pk-move { padding: 1px 5px; font-size: 12px; line-height: 18px; border-radius: 4px; background: rgba(148,163,184,.12); border: 1px solid var(--border); color: var(--muted); cursor: pointer; }
+    .pk-move:hover:not(:disabled) { background: rgba(79,140,255,.18); color: var(--text); border-color: var(--accent); }
+    .pk-move:disabled { opacity: .3; cursor: not-allowed; }
+    .badge { font-size: 10px; padding: 2px 6px; border-radius: 10px; background: #1e293b; border: 1px solid var(--border); }
+    .badge.draft { color: #fbbf24; border-color: #78350f; background: #451a03; }
+    .badge.active { color: #34d399; border-color: #065f46; background: #064e3b; }
+    .badge.slate { color: #94a3b8; border-color: #334155; background: #1e293b; }
+    .badge.green { color: #34d399; border-color: #065f46; background: #022c22; }
+    /* 两行式下拉（业务友好）：主行=语义 label，次行小字=id。原生 select 的 option 不支持 HTML，故自绘 */
+    .labeled-select { position: relative; }
+    .ls-trigger { width: 100%; min-height: 22px; background: #0b1222; border: 1px solid var(--border); border-radius: 6px; padding: 6px 28px 6px 10px; cursor: pointer; position: relative; }
+    .ls-trigger:hover { border-color: var(--accent); }
+    .ls-trigger::after { content: '▾'; position: absolute; right: 10px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 12px; }
+    .ls-main { display: block; font-size: 13px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ls-sub { display: block; font-size: 11px; color: #64748b; margin-top: 2px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .ls-empty { color: var(--muted); }
+    .ls-panel { position: absolute; z-index: 60; top: calc(100% + 4px); left: 0; right: 0; max-height: 300px; overflow-y: auto; background: var(--panel); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 10px 28px rgba(0,0,0,.45); }
+    .ls-opt { padding: 7px 10px; cursor: pointer; border-bottom: 1px solid rgba(42,54,94,.5); }
+    .ls-opt:last-child { border-bottom: none; }
+    .ls-opt:hover { background: rgba(79,140,255,.12); }
+    .ls-opt.selected { background: rgba(79,140,255,.2); }
+  </style>
+</head>
+<body class="h-screen overflow-hidden flex flex-col">
+  <header id="appHeader" class="panel mx-4 mt-4 px-5 py-3 flex items-center justify-between op-hidden">
+    <div class="flex items-center gap-3">
+      <img id="brandLogo" src="assets/logo-inspur.png" alt="浪潮信息" class="h-7 w-auto select-none" draggable="false" />
+      <img id="brandLogoLight" src="assets/logo-inspur-light.png" alt="浪潮信息" class="h-7 w-auto select-none" draggable="false" />
+      <span class="w-px h-5 bg-slate-700/60"></span>
+      <h1 class="text-base font-semibold whitespace-nowrap">格物 Lattice <span class="text-xs text-slate-400 font-normal">· 企业业务本体平台 · Beta V2.0</span></h1>
+      <button type="button" class="theme-btn" data-theme-toggle onclick="toggleTheme()" title="切换浅色/深色主题" aria-label="切换浅色/深色主题">
+        <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+        <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+      </button>
+    </div>
+    <div class="flex items-center gap-2 text-xs">
+      <span class="text-slate-500" title="所属部门：服务端隔离边界——非管理员用户仅能看到/编辑本部门的项目（HF-15）">部门</span>
+      <select id="departmentSelect" onchange="setDepartment(this.value)" title="所属部门（筛选项目空间）"
+        class="bg-[#0f1627] border border-slate-700/60 rounded px-2 py-1 text-xs text-slate-300"></select>
+      <span class="text-slate-500" title="项目空间（顶层隔离单元）">项目</span>
+      <select id="projectSelect" onchange="setProject(this.value)"
+        class="bg-[#0f1627] border border-slate-700/60 rounded px-2 py-1 text-xs text-slate-300"></select>
+      <span id="currentProjectLabel" class="text-slate-300 font-medium whitespace-nowrap" title="部门 / 项目"></span>
+      <span class="w-px h-4 bg-slate-700/60"></span>
+      <span id="healthDot" class="w-2 h-2 rounded-full bg-slate-500"></span>
+      <span id="healthText" class="text-slate-400 cursor-pointer hover:text-slate-200 whitespace-nowrap" onclick="toggleHealthDetails()">检查中…</span>
+      <span id="ver" class="text-slate-500"></span>
+      <span class="w-px h-4 bg-slate-700/60"></span>
+      <span id="currentUserLabel" class="text-slate-300 whitespace-nowrap"></span>
+      <button id="logoutBtn" class="btn secondary" onclick="logoutUser()">退出登录</button>
+    </div>
+  </header>
+  <div id="healthDetails" class="hidden mx-4 mt-2 px-5 py-3 panel text-xs text-slate-300"></div>
+
+  <!-- V2-05 未登录时只呈现登录页（不依赖 Tailwind CDN 的 .hidden） -->
+  <div id="loginOverlay" class="op-login-wrap">
+    <button type="button" class="theme-btn theme-btn-float" data-theme-toggle onclick="toggleTheme()" title="切换浅色/深色主题" aria-label="切换浅色/深色主题">
+      <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+      <svg class="icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+    </button>
+    <form class="op-login-card" onsubmit="submitLogin(); return false;">
+      <div class="text-lg font-semibold">格物 Lattice · 登录</div>
+      <div class="text-xs text-slate-400 mt-2">V2-05 平台自身登录鉴权与 RBAC</div>
+      <label class="op-login-label">账号
+        <input id="loginUsername" class="op-login-input" autocomplete="username" />
+      </label>
+      <label class="op-login-label">密码
+        <input id="loginPassword" type="password" class="op-login-input" autocomplete="current-password" />
+      </label>
+      <div id="loginError" class="text-xs mt-3" style="color:#f87171;min-height:18px"></div>
+      <button id="loginSubmitBtn" type="submit" class="btn" style="width:100%;margin-top:8px">登录</button>
+      <div class="text-xs text-slate-500 mt-4">SSO 对接预留，当前仅支持账号密码登录</div>
+    </form>
+    <form id="passwdChangeForm" class="op-login-card op-hidden" onsubmit="submitPasswordChange(); return false;">
+      <div class="text-lg font-semibold">首次登录 · 请修改初始密码</div>
+      <div class="text-xs text-slate-400 mt-2">为保护账号安全，您必须先修改初始密码后才能使用系统（初始密码为 <b>123456a?</b>）</div>
+      <label class="op-login-label">当前密码
+        <input id="pcOldPassword" type="password" class="op-login-input" autocomplete="current-password" />
+      </label>
+      <label class="op-login-label">新密码（至少 8 位）
+        <input id="pcNewPassword" type="password" class="op-login-input" autocomplete="new-password" />
+      </label>
+      <label class="op-login-label">确认新密码
+        <input id="pcConfirmPassword" type="password" class="op-login-input" autocomplete="new-password" />
+      </label>
+      <div id="passwdChangeError" class="text-xs mt-3" style="color:#f87171;min-height:18px"></div>
+      <button id="pcSubmitBtn" type="submit" class="btn" style="width:100%;margin-top:8px">修改密码并进入系统</button>
+    </form>
+  </div>
+
+  <div id="appShell" class="flex-1 flex overflow-hidden op-hidden">
+  <nav class="w-36 shrink-0 border-r border-slate-700/50 py-3 px-2 overflow-auto">
+    <div class="tab active" data-tab="home" onclick="switchTab('home')">首页</div>
+    <div class="tab" data-tab="modeling" onclick="switchTab('modeling')">建模</div>
+    <div class="tab" data-tab="ingest" onclick="switchTab('ingest')">实例导入</div>
+    <div class="tab" data-tab="graph" onclick="switchTab('graph')">图谱</div>
+    <div class="tab" data-tab="query" onclick="switchTab('query')">查询</div>
+    <div class="tab" data-tab="inference" onclick="switchTab('inference')">推理</div>
+    <div class="tab" data-tab="action" onclick="switchTab('action')">业务动作</div>
+    <div class="tab" data-tab="orchestration" onclick="switchTab('orchestration')">编排</div>
+    <div class="tab" data-tab="dictionary" onclick="switchTab('dictionary')">数据字典</div>
+    <div class="tab" data-tab="capability" onclick="switchTab('capability')">能力</div>
+    <div class="tab" data-tab="quality" onclick="switchTab('quality')">数据健康度</div>
+    <div class="tab" data-tab="alignment" onclick="switchTab('alignment')">跨本体对齐</div>
+    <div class="tab" data-tab="mcp" onclick="switchTab('mcp')">MCP</div>
+    <div class="tab" data-tab="logs" onclick="switchTab('logs')">日志</div>
+    <div class="tab" data-tab="settings" onclick="switchTab('settings')">设置</div>
+    <div class="tab" data-tab="credentials" onclick="switchTab('credentials')">凭据映射</div>
+    <div id="tabUsers" data-tab="users" class="tab op-hidden" onclick="switchTab('users')">用户与授权</div>
+    <div id="tabApprovals" data-tab="approvals" class="tab op-hidden" onclick="switchTab('approvals')">变更审批</div>
+    <div id="tabAudit" data-tab="audit" class="tab op-hidden" onclick="switchTab('audit')">审计日志</div>
+    <div class="border-t border-slate-700/50 mt-2 pt-2 mb-1"></div>
+    <div class="tab" data-tab="tutorial" onclick="switchTab('tutorial')">使用教程</div>
+    <div class="tab" data-tab="resources" onclick="switchTab('resources')">资源下载</div>
+  </nav>
+
+  <main class="flex-1 p-4 overflow-auto">
+    <!-- 首页：项目总览与项目管理 -->
+    <section id="home" class="tab-content grid grid-cols-12 gap-4">
+      <div id="onboardingWizard" class="col-span-12 hidden">
+        <div class="card p-4">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="font-medium mb-0">刚接触平台？按 ITBP 五步向导完成第一个业务本体</h3>
+            <div class="flex items-center gap-2">
+              <span id="wzProgressText" class="text-xs text-slate-400"></span>
+              <button class="btn secondary" type="button" onclick="closeOnboardingWizard()">知道了，关闭</button>
+            </div>
+          </div>
+          <div id="wzSteps" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2"></div>
+        </div>
+      </div>
+      <div class="col-span-12 grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div class="card p-4">
+          <div class="text-xs text-slate-400 mb-1">项目总数</div>
+          <div id="homeStatProjects" class="text-2xl font-semibold">-</div>
+          <div id="homeStatProjectsSub" class="text-xs text-slate-500 mt-1"></div>
+        </div>
+        <div class="card p-4">
+          <div class="text-xs text-slate-400 mb-1">本体总数</div>
+          <div id="homeStatOntologies" class="text-2xl font-semibold">-</div>
+          <div id="homeStatOntologiesSub" class="text-xs text-slate-500 mt-1">项目内本体模型数量</div>
+        </div>
+        <div class="card p-4">
+          <div class="text-xs text-slate-400 mb-1">实例总数</div>
+          <div id="homeStatInstances" class="text-2xl font-semibold">-</div>
+          <div id="homeStatInstancesSub" class="text-xs text-slate-500 mt-1">归化入库后的实例</div>
+        </div>
+        <div class="card p-4">
+          <div class="text-xs text-slate-400 mb-1">MCP 在线项目</div>
+          <div id="homeStatMcp" class="text-2xl font-semibold">-</div>
+          <div class="text-xs text-slate-500 mt-1">已发布本体、端点可用</div>
+        </div>
+      </div>
+      <div class="col-span-12">
+        <div class="card p-4">
+          <div class="flex items-center justify-between mb-3">
+            <h3 class="font-medium mb-0">项目管理</h3>
+            <div class="flex items-center gap-2">
+              <select id="projectFilter" class="text-xs" onchange="renderProjects()">
+                <option value="all">全部</option>
+                <option value="active">进行中</option>
+                <option value="archived">已归档</option>
+              </select>
+              <button class="btn secondary" type="button" onclick="showOnboardingWizard(true)" title="重新展开 ITBP 五步向导">新手引导</button>
+              <button class="btn" type="button" onclick="toggleProjectForm()">＋ 新建项目</button>
+              <button class="btn secondary" type="button" onclick="createSeedProject()" title="GAP-13：新建项目并预置示例本体＋示例实例，跑通建模→导入→发布全流程">一键示例项目</button>
+            </div>
+          </div>
+          <div id="projectForm" class="hidden mb-3 p-3 rounded-lg border border-slate-700/60 bg-slate-900/40 grid grid-cols-12 gap-2">
+            <input id="newProjectName" class="col-span-3" placeholder="项目名称（必填）" />
+            <input id="newProjectDepartment" class="col-span-2" placeholder="所属部门（默认：默认部门）" />
+            <select id="newProjectVisibility" class="col-span-2 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-sm" title="V2 可见性：私有=仅成员（创建者自动为管理员）；部门=本部门全员可见（按项目内角色读写）；全员=全平台只读">
+              <option value="private">私有（仅成员）</option>
+              <option value="department">部门（需指定部门）</option>
+              <option value="company">全员（只读）</option>
+            </select>
+            <input id="newProjectDesc" class="col-span-3" placeholder="项目描述（可选）" />
+            <div class="col-span-2 flex gap-2">
+              <button class="btn flex-1" type="button" onclick="submitNewProject()">创建</button>
+              <button class="btn secondary flex-1" type="button" onclick="toggleProjectForm(false)">取消</button>
+            </div>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-sm">
+              <thead>
+                <tr class="text-slate-400 text-xs">
+                  <th class="p-1 text-left">名称</th>
+                  <th class="p-1 text-left">项目ID</th>
+                  <th class="p-1 text-left">所属部门</th>
+                  <th class="p-1 text-left">状态</th>
+                  <th class="p-1 text-left">可见性</th>
+                  <th class="p-1 text-left">本体数</th>
+                  <th class="p-1 text-left">实例数</th>
+                  <th class="p-1 text-left">MCP</th>
+                  <th class="p-1 text-left">数据量</th>
+                  <th class="p-1 text-left">创建时间</th>
+                  <th class="p-1 text-left">操作</th>
+                </tr>
+              </thead>
+              <tbody id="projectTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+    <!-- 建模页 -->
+    <section id="modeling" class="tab-content grid grid-cols-12 gap-4">
+      <div class="col-span-12 lg:col-span-4 flex flex-col gap-4">
+        <div class="card p-4">
+          <div class="flex justify-between items-center mb-3">
+            <h3 class="font-medium">本体列表</h3>
+            <button class="btn" onclick="startCreate()">+ 新建</button>
+          </div>
+          <div class="flex gap-2 mb-3">
+            <button class="subtab active" id="filterAll" onclick="setFilter('all')">全部</button>
+            <button class="subtab" id="filterActive" onclick="setFilter('active')">已发布</button>
+            <button class="subtab" id="filterDraft" onclick="setFilter('draft')">草稿</button>
+          </div>
+          <div id="ontologyList" class="space-y-2 max-h-[520px] overflow-auto pr-1"></div>
+        </div>
+      </div>
+      <div class="col-span-12 lg:col-span-8 flex flex-col gap-4">
+        <div id="editorCard" class="card p-4 hidden">
+          <!-- sticky：对象多时表单很长，保存按钮随滚动始终可见，无需回滚到顶部确认 -->
+          <div class="flex justify-between items-center mb-3 sticky top-0 z-20 bg-[var(--card)] py-2 -mx-4 px-4 rounded-t-[10px]">
+            <h3 class="font-medium" id="editorTitle">新建本体</h3>
+            <div class="flex gap-2">
+              <button class="btn" id="btnFormChangeset" onclick="openChangesetFromForm()" style="display:none" title="已发布本体不可直编（V2-07）：修改后通过变更提案提交">提交变更（V2-07）</button>
+              <button class="btn success" onclick="saveOntology()">保存</button>
+              <button class="btn secondary" onclick="closeEditor()">取消</button>
+            </div>
+          </div>
+          <div class="flex gap-2 mb-3 bg-slate-900/50 p-1 rounded-lg inline-flex">
+            <button class="subtab active" id="subtabForm" onclick="setEditorMode('form')">表单建模</button>
+            <button class="subtab" id="subtabAi" onclick="setEditorMode('ai')">AI 生成</button>
+            <button class="subtab" id="subtabDoc" onclick="setEditorMode('doc')">文档逆向</button>
+            <button class="subtab" id="subtabTable" onclick="setEditorMode('table')">表格导入</button>
+            <button class="subtab" id="subtabTemplate" onclick="setEditorMode('template')">模板库</button>
+          </div>
+
+          <div id="modeForm">
+            <div class="grid grid-cols-3 gap-3 mb-3">
+              <div><label>名称</label><input id="formName" class="w-full" placeholder="客户本体" /></div>
+              <div><label>版本</label><input id="formVersion" class="w-full" value="1" /></div>
+              <div><label>建模方式</label>
+                <select id="formModelingType"><option value="manual">手工</option><option value="reverse">逆向</option></select>
+              </div>
+            </div>
+            <div class="mb-3"><label>描述</label><textarea id="formDesc" rows="2" class="w-full" placeholder="简要描述本体的业务范围"></textarea></div>
+            <div class="form-section-title"><span>对象定义</span><button class="btn" onclick="addObject()">+ 添加对象</button></div>
+            <div id="objectForms"></div>
+            <div class="mb-4 flex gap-2">
+              <button class="btn secondary flex-1" onclick="addObject()">+ 添加对象</button>
+              <button class="btn success flex-1" onclick="saveOntology()">保存本体</button>
+            </div>
+            <div class="form-section-title"><span>全局约束</span><button class="btn" onclick="addGlobalConstraint()">+ 约束</button></div>
+            <div id="constraintForms" class="space-y-2 mb-3"></div>
+          </div>
+
+          <div id="modeAi" class="hidden">
+            <label>用自然语言描述业务场景，AI 自动生成本体</label>
+            <textarea id="aiText" rows="5" class="w-full" placeholder="例如：客户可以下多个订单，每个订单包含若干商品，商品有 SKU 和库存。"></textarea>
+            <div class="flex gap-2 mt-3">
+              <button class="btn" onclick="generateFromText()" id="btnAiGen">开始生成</button>
+              <span class="text-xs text-slate-500 self-center">生成结果为草稿，可编辑后发布</span>
+            </div>
+          </div>
+
+          <div id="modeDoc" class="hidden">
+            <label>上传 PRD / Word / Excel / PDF / 文本（可多份，同一上下文一次解析）</label>
+            <input type="file" id="docFile" multiple class="w-full" accept=".txt,.md,.docx,.xlsx,.pdf" />
+            <div class="mt-3">
+              <label>解析后去向（多文档增量建模）</label>
+              <select id="docTargetOntology" class="w-full input" onchange="refreshDocTargetOptions()">
+                <option value="">新建草稿（独立生成）</option>
+              </select>
+              <div class="text-xs text-slate-500 mt-1">选择已有草稿：解析完成后自动进入差异审核——同名对象按名称/字典同义词/相似度自动对齐（歧义不对齐、不猜测），逐项确认后合并进该草稿。</div>
+            </div>
+            <div class="flex gap-2 mt-3">
+              <button class="btn" onclick="uploadDoc()" id="btnDocParse">开始解析</button>
+              <span class="text-xs text-slate-500 self-center">解析为异步任务，左下角「后台任务」面板可查进度/取消/重试</span>
+            </div>
+            <div class="text-xs text-slate-500 mt-2">适合需求/设计文档（走 AI 抽取）；如果上传的是<b>结构化数据表</b>，请改用「表格导入」（确定性解析，自动推断类型/主键/约束）。</div>
+          </div>
+
+          <div id="modeTable" class="hidden">
+            <label>上传一张数据表（CSV / Excel 单 sheet），自动生成可编辑本体草稿</label>
+            <div class="grid grid-cols-2 gap-3 mt-2 mb-2">
+              <div>
+                <label>本体名称（可选，默认取文件名）</label>
+                <input id="tblName" class="w-full" placeholder="如：订单" />
+              </div>
+              <div>
+                <label>数据表文件</label>
+                <input type="file" id="tblFile" class="w-full" accept=".csv,.xlsx" />
+              </div>
+            </div>
+            <div class="flex gap-2">
+              <button class="btn" onclick="uploadTable()" id="btnTblImport">导入并生成草稿</button>
+              <span class="text-xs text-slate-500 self-center">类型/必填/主键/约束自动推断，生成后可逐项编辑</span>
+            </div>
+            <details class="mt-3 text-xs text-slate-500">
+              <summary class="cursor-pointer">支持格式说明（宽表 / 长表 / B0 模板）</summary>
+              <ul class="list-disc ml-4 mt-1 space-y-1">
+                <li><b>宽数据表（最常用）</b>：首行为列名（列=属性），其余为数据行；自动推断类型、必填、业务主键，并从样本抽取 min/max、长度区间、枚举等约束。</li>
+                <li><b>长表（属性清单）</b>：列含「对象 / 属性 / 类型 / 必填 / 关系目标 / 基数」，可选约束列：最小长度 / 最大长度 / 正则 / 最小值 / 最大值 / 枚举（逗号分隔）。</li>
+                <li><b>B0 三 sheet 模板</b>：Excel 含 sheet「1-类层次」「2-对象属性(关系)」「3-数据属性」。</li>
+              </ul>
+            </details>
+          </div>
+
+          <div id="modeTemplate" class="hidden">
+            <div class="form-section-title"><span>本地模板库</span><span class="text-xs text-slate-500">含内置示例（约束示范），一键实例化为可编辑本体</span></div>
+            <div id="localTplList" class="space-y-2 mb-4"><div class="text-xs text-slate-500">加载中…</div></div>
+            <div class="form-section-title"><span>外部 LinkML 模板</span></div>
+            <label>输入外部 LinkML 模板地址（http/https），预览后可一键实例化</label>
+            <div class="flex gap-2 mt-2 mb-3">
+              <input id="tplUrl" class="w-full" placeholder="https://example.com/supply-chain.yaml" />
+              <button class="btn" onclick="previewExternalTemplate()">预览结构</button>
+            </div>
+            <div id="tplError" class="text-xs text-red-400 mb-2 hidden"></div>
+            <div id="tplPreview" class="hidden">
+              <div id="tplSummary" class="text-xs text-slate-400 mb-2"></div>
+              <div id="tplObjects" class="space-y-3 mb-3 max-h-64 overflow-y-auto"></div>
+              <div class="flex gap-2">
+                <input id="tplName" class="w-1/2" placeholder="实例化后本体名称（可选）" />
+                <button class="btn success flex-1" id="btnTplInst" onclick="instantiateExternalTemplate()">一键实例化为可编辑本体</button>
+              </div>
+            </div>
+            <div class="text-xs text-slate-500 mt-2">离线时提示「网络不可达」，本地模板库与表单建模仍可用；恶意/超大/格式非法模板会拒绝。</div>
+          </div>
+        </div>
+
+        <div id="detailPanel" class="card p-4 hidden">
+          <div class="flex justify-between items-start mb-3">
+            <div>
+              <div class="flex items-center gap-2">
+                <h3 id="detailTitle" class="font-medium text-lg"></h3>
+                <span id="detailBadge" class="badge"></span>
+              </div>
+              <p id="detailMeta" class="text-xs text-slate-400 mt-1"></p>
+              <div id="detailSharing" class="mt-2"></div>
+            </div>
+            <div class="flex gap-2 flex-wrap">
+              <button class="btn secondary" onclick="editCurrentOntology()">编辑</button>
+              <button class="btn success" id="btnPublish" onclick="publishCurrent()">发布</button>
+              <button class="btn secondary" onclick="validateOntology()">校验</button>
+              <button class="btn secondary" onclick="openDraftDiffReview()">差异审核</button>
+              <button class="btn secondary" onclick="exportOntology()">导出 TTL</button>
+              <button class="btn secondary" onclick="exportBundle()">导出模型包</button>
+              <button class="btn secondary" onclick="$('importModelFile').click()">导入</button>
+              <button class="btn secondary" onclick="viewGraph()">看图谱</button>
+              <input type="file" id="importModelFile" accept=".ttl,.json" style="display:none" onchange="onImportModelFile(this)">
+              <button class="btn danger" onclick="deleteCurrentOntology()">删除</button>
+            </div>
+          </div>
+          <pre id="detailBody" class="text-xs"></pre>
+          <pre id="validateResult" class="mt-3 hidden"></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- 归化页 -->
+    <section id="ingest" class="tab-content hidden grid grid-cols-12 gap-4 lg:h-full lg:grid-rows-[minmax(0,1fr)]">
+      <div class="col-span-12 lg:col-span-4 card p-4 lg:flex lg:flex-col lg:min-h-0">
+        <h3 class="font-medium mb-3">选择本体</h3>
+        <select id="ingestOntology" class="w-full mb-3" onchange="onIngestOntologyChange()"></select>
+        <div id="ingestTarget" class="text-xs text-slate-400 lg:flex-1 lg:min-h-0 lg:overflow-y-auto"></div>
+      </div>
+      <div class="col-span-12 lg:col-span-8 flex flex-col gap-3 lg:min-h-0">
+        <!-- 子标签：对象视图（单对象）/ 导入与审核（本体全局）/ 全部实例（本体全局） -->
+        <div class="flex gap-1 bg-slate-900/50 p-1 rounded-lg inline-flex self-start">
+          <button class="subtab active" id="subtabObject" onclick="setIngestTab('object')">对象视图</button>
+          <button class="subtab" id="subtabReview" onclick="setIngestTab('review')">导入与审核 <span id="ingestBadgeReview" class="hidden ml-1 px-1.5 rounded-full text-[10px] font-semibold bg-amber-500/20 text-amber-300"></span></button>
+          <button class="subtab" id="subtabAll" onclick="setIngestTab('all')">全部实例 <span id="ingestBadgeAll" class="ml-1 px-1.5 rounded-full text-[10px] bg-slate-700 text-slate-300"></span></button>
+        </div>
+
+        <!-- Tab 1：对象视图（随左侧树选中对象联动） -->
+        <div id="ingestPanelObject" class="flex flex-col gap-4 lg:overflow-y-auto lg:min-h-0">
+        <div class="card p-4">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="font-medium">对象元数据</h3>
+            <div id="objectMetaActions"></div>
+          </div>
+          <div id="ingestObjectMeta" class="text-sm text-slate-400">请先在左侧树中选择一个对象。</div>
+        </div>
+        <div class="card p-4">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="font-medium">实例列表 <span class="text-xs font-normal text-slate-500">该对象已入库的实例，点行查看详情 / 编辑</span></h3>
+            <span id="instanceCount" class="text-xs text-slate-500"></span>
+          </div>
+          <div id="instanceList" class="space-y-2 max-h-[300px] overflow-auto"></div>
+        </div>
+        <div class="card p-4">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="font-medium">导入 / 添加实例 <span class="text-xs font-normal text-slate-500">仅作用于当前选中对象</span></h3>
+            <span id="singleImportTarget" class="badge"></span>
+          </div>
+          <div id="singleImportHint" class="text-sm text-slate-400">请先在左侧实体树选择一个对象，选择后此处才出现导入操作。</div>
+          <div id="singleImportBody" class="hidden">
+            <h4 class="text-sm font-medium mt-3 mb-2">① Excel / CSV 文件导入</h4>
+            <div class="grid grid-cols-2 gap-3 mb-3">
+              <div><label>上传文件 <span class="text-slate-500">.xlsx / .csv</span></label>
+                <input id="ingestFile" type="file" accept=".xlsx,.csv" class="w-full text-xs" />
+              </div>
+              <div class="flex items-end gap-2">
+                <button class="btn" onclick="uploadIngestFile()">上传生成候选</button>
+                <button class="btn secondary" onclick="downloadIngestTemplate()">下载模板</button>
+              </div>
+            </div>
+            <div class="mb-3">
+              <label>套用映射模板 <span class="text-slate-500">（导入审批通过后自动沉淀 field_map；重复导入同源表直接套用）</span></label>
+              <select id="ingestTplSelect" class="w-full" onchange="applyIngestTemplate()"><option value="">— 不套用 —</option></select>
+            </div>
+            <p class="text-xs text-slate-500 mb-4">Excel 表头建议与对象属性 ID 保持一致，未匹配列会被忽略。导入后到「导入与审核」页的「候选审核」确认再入库。</p>
+            <h4 class="text-sm font-medium mb-2">② 粘贴记录 / LLM 文本抽取</h4>
+            <div class="flex gap-4 mb-3 text-xs">
+              <label class="flex items-center gap-1">
+                <input type="radio" name="ingestSourceKind" value="field_map" checked onchange="onIngestSourceKindChange()" />
+                字段映射
+              </label>
+              <label class="flex items-center gap-1">
+                <input type="radio" name="ingestSourceKind" value="llm" onchange="onIngestSourceKindChange()" />
+                LLM 文本抽取
+              </label>
+            </div>
+            <div class="grid grid-cols-2 gap-3 mb-3">
+              <div id="fieldMapWrap"><label>字段映射 JSON</label><input id="ingestFieldMap" class="w-full" value='{"name":"attr_name"}' oninput="markTouched('ingestFieldMap')" /></div>
+              <div id="llmEndpointWrap" class="hidden"><label>LLM Endpoint</label><input id="ingestLlmEndpoint" class="w-full" placeholder="https://api.openai.com/v1" /></div>
+              <div id="llmModelWrap" class="hidden"><label>LLM 模型</label><input id="ingestLlmModel" class="w-full" placeholder="gpt-4o-mini" /></div>
+            </div>
+            <label id="ingestInputLabel">源记录 JSON 数组</label>
+            <textarea id="ingestRecords" rows="5" class="w-full font-mono text-xs" oninput="markTouched('ingestRecords')">[{"name":"腾讯"},{"name":"宝钢"}]</textarea>
+            <button class="btn mt-3" onclick="previewIngest()">Preview</button>
+            <pre id="ingestPreviewResult" class="mt-3 hidden"></pre>
+          </div>
+        </div>
+        </div><!-- /ingestPanelObject -->
+
+        <!-- Tab 2：导入与审核（本体全局操作） -->
+        <div id="ingestPanelReview" class="hidden flex-col gap-4 lg:overflow-y-auto lg:min-h-0">
+        <div class="card p-4">
+          <h3 class="font-medium mb-1">多对象批量导入 <span class="text-xs font-normal text-slate-500">逆向建模模式：Excel 每个 sheet 自动匹配对象，命中对象一次性生成候选，需逐条确认入库</span></h3>
+          <div class="grid grid-cols-2 gap-3 mb-3">
+            <div><label>上传文件 <span class="text-slate-500">.xlsx 多 sheet / .csv</span></label>
+              <input id="ingestFileGlobal" type="file" accept=".xlsx,.csv" class="w-full text-xs" />
+            </div>
+            <div class="flex items-end gap-2">
+              <button class="btn" onclick="uploadIngestFileGlobal()">批量上传（多对象）</button>
+              <span id="ingestUploadMsgGlobal" class="text-xs text-slate-400"></span>
+            </div>
+          </div>
+          <p class="text-xs text-slate-500">与「导入 / 添加实例」的区别：无需选中对象，按 sheet 名匹配，可把实例批量导入全部命中对象；结果统一进入同页下方「候选审核」。</p>
+        </div>
+        <div class="card p-4">
+          <div class="flex justify-between items-center mb-2 flex-wrap gap-2">
+            <h3 class="font-medium">候选审核 <span class="text-xs font-normal text-slate-500">自动抽取的实例，需人工审核</span></h3>
+            <div class="flex items-center gap-2">
+              <select id="candidateFilterStatus" class="text-xs py-1 px-2" onchange="loadCandidates()">
+                <option value="">全部状态</option>
+                <option value="pending">待审核</option>
+                <option value="imported">已入库</option>
+                <option value="rejected">已驳回</option>
+              </select>
+              <button class="btn secondary" onclick="loadCandidates()">刷新</button>
+              <button id="btnBatchApprove" class="btn secondary" onclick="batchCandidates('approve')">批量批准</button>
+              <button id="btnBatchReject" class="btn secondary" onclick="batchCandidates('reject')">批量驳回</button>
+              <button id="btnBatchRestore" class="btn secondary" onclick="batchCandidates('restore')">批量恢复待审核</button>
+              <button id="btnBatchDelete" class="btn secondary" style="background:#991b1b" onclick="batchCandidates('delete')">批量删除</button>
+            </div>
+          </div>
+          <div class="text-xs text-slate-500 mb-2">批量范围：批准/驳回 → 待审核；恢复 → 已驳回；删除 → 已驳回/已入库。勾选左侧复选框选择行。</div>
+          <div id="candidateList" class="max-h-[420px] overflow-auto"></div>
+          <div id="candidateTotal" class="text-xs text-slate-500 mt-2"></div>
+        </div>
+        </div><!-- /ingestPanelReview -->
+
+        <!-- Tab 3：全部实例（本体全局） -->
+        <div id="ingestPanelAll" class="hidden flex-col gap-4 lg:overflow-y-auto lg:min-h-0">
+        <div class="card p-4">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="font-medium">全部实例 <span class="text-xs font-normal text-slate-500">当前本体所有已入库实例，点行查看详情 / 编辑</span></h3>
+            <span id="allInstanceCount" class="text-xs text-slate-500"></span>
+          </div>
+          <div class="flex gap-2 mb-3">
+            <input id="allInstanceSearch" class="flex-1 text-xs" placeholder="按实例 ID / 属性值搜索…" oninput="state.allInstanceQ=this.value;renderAllInstanceList()" />
+            <select id="allInstanceFilter" class="text-xs" onchange="state.allInstanceObjectFilter=this.value;renderAllInstanceList()">
+              <option value="">全部对象</option>
+            </select>
+          </div>
+          <div id="allInstanceList" class="space-y-2 max-h-[520px] overflow-auto"></div>
+        </div>
+        </div><!-- /ingestPanelAll -->
+      </div>
+    </section>
+
+    <!-- 图谱页 -->
+    <section id="graph" class="tab-content hidden flex flex-col gap-4 h-full">
+      <div class="flex items-center gap-3">
+        <select id="graphOntology" class="min-w-[200px]" onchange="loadGraph()"></select>
+        <div class="flex bg-slate-800/60 rounded-lg p-1 text-xs">
+          <button id="tabSchema" class="px-3 py-1 rounded-md bg-slate-700" onclick="setGraphTab('schema')">本体视图</button>
+          <button id="tabTree" class="px-3 py-1 rounded-md" onclick="setGraphTab('tree')">类树</button>
+          <button id="tabKnowledge" class="px-3 py-1 rounded-md" onclick="setGraphTab('knowledge')">知识图谱</button>
+        </div>
+        <select id="graphInstLimit" class="text-xs" onchange="loadGraph()" title="知识图谱视图实例抽样上限（0 = 全部，大图可能卡顿）">
+          <option value="100">实例上限 100</option>
+          <option value="300" selected>实例上限 300</option>
+          <option value="1000">实例上限 1000</option>
+          <option value="0">全部实例（可能卡顿）</option>
+        </select>
+        <button class="btn text-xs" onclick="graphFitAll()">适应画布</button>
+        <button class="btn text-xs" onclick="graphResetExpand()" title="撤销双击展开的邻居节点">重置展开</button>
+      </div>
+      <!-- GAP-12 类型/来源筛选栏（本体视图与知识图谱视图显示；类树无实例不显示） -->
+      <div id="graphFilterBar" class="hidden flex items-center gap-2 text-xs flex-wrap px-1">
+        <span class="text-slate-500">类型</span>
+        <div id="graphKindChips" class="flex gap-1"></div>
+        <span class="text-slate-500 ml-2">来源</span>
+        <div id="graphOriginChips" class="flex gap-1"></div>
+        <select id="graphObjTypeFilter" class="text-xs hidden" onchange="onGraphFilterChange()"><option value="">全部对象类型</option></select>
+        <span id="graphNodeCount" class="text-slate-500 ml-auto"></span>
+      </div>
+      <div class="card p-4">
+        <h3 class="font-medium mb-2">自然语言查询</h3>
+        <div class="flex gap-2">
+          <input id="nlQueryInput" class="flex-1 text-sm" placeholder="例如：有多少个客户创建了订单？" />
+          <button class="btn" onclick="runNlQuery()">查询</button>
+        </div>
+        <pre id="nlQuerySparql" class="mt-3 hidden"></pre>
+        <div id="nlQueryResult" class="mt-2 text-xs"></div>
+      </div>
+      <div class="card flex-1 relative min-h-[500px]" id="graphContainer">
+        <div class="graph-tooltip" id="graphTooltip"></div>
+      </div>
+    </section>
+
+    <!-- 查询页（V2-15 开放查询接口：SPARQL / REST / GraphQL） -->
+    <section id="query" class="tab-content hidden flex flex-col gap-4">
+      <div class="card p-4 flex items-center gap-3 flex-wrap">
+        <h3 class="font-medium">开放查询 <span class="text-xs text-slate-500">V2-15</span></h3>
+        <select id="qyOntology" class="w-56" onchange="qyOntologyChanged()"></select>
+        <button class="subtab active" id="qyTabSparql" onclick="switchQyTab('sparql')">SPARQL</button>
+        <button class="subtab" id="qyTabRest" onclick="switchQyTab('rest')">REST</button>
+        <button class="subtab" id="qyTabGql" onclick="switchQyTab('graphql')">GraphQL</button>
+        <span id="qyStatus" class="text-xs text-slate-400"></span>
+      </div>
+      <div class="card p-4 flex-1 flex flex-col min-h-[420px]">
+        <div id="qyPaneSparql" class="qy-pane flex-1 flex flex-col">
+          <textarea id="qySparql" rows="4" class="w-full font-mono text-xs" spellcheck="false">SELECT ?s ?p ?o WHERE { ?s ?p ?o } LIMIT 50</textarea>
+          <div class="mt-2 flex items-center gap-2">
+            <button class="btn" onclick="qyRun('sparql')">执行</button>
+            <span class="text-xs text-slate-500">仅 SELECT；自动限定本本体命名图，行数上限 5000</span>
+          </div>
+          <pre id="qySparqlResult" class="mt-3 flex-1 overflow-auto text-xs max-h-[480px]"></pre>
+        </div>
+        <div id="qyPaneRest" class="qy-pane hidden flex-1 flex flex-col">
+          <div class="flex gap-2 flex-wrap items-center">
+            <select id="qyRestType" class="w-56"><option value="">全部对象类型</option></select>
+            <input id="qyRestFilter" class="flex-1 min-w-[220px]" placeholder='filter（JSON，如 {"orderCode":"Q15-U1"}）' />
+            <input id="qyRestPage" class="w-20" value="1" title="page" />
+            <input id="qyRestPageSize" class="w-20" value="20" title="pageSize（≤200）" />
+            <button class="btn" onclick="qyRun('rest')">查询</button>
+          </div>
+          <pre id="qyRestResult" class="mt-3 flex-1 overflow-auto text-xs max-h-[480px]"></pre>
+        </div>
+        <div id="qyPaneGql" class="qy-pane hidden flex-1 flex flex-col">
+          <textarea id="qyGql" rows="4" class="w-full font-mono text-xs" spellcheck="false">query { ontology { id name objectTypes { id name } } }</textarea>
+          <div class="mt-2 flex items-center gap-2">
+            <button class="btn" onclick="qyRun('graphql')">执行</button>
+            <span class="text-xs text-slate-500">schema 由本体动态生成；introspection 仅已发布</span>
+          </div>
+          <pre id="qyGqlResult" class="mt-3 flex-1 overflow-auto text-xs max-h-[480px]"></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- 推理页 -->
+    <section id="inference" class="tab-content hidden grid grid-cols-12 gap-4">
+      <div class="col-span-12 lg:col-span-4 flex flex-col gap-4">
+        <div class="card p-4">
+          <h3 class="font-medium mb-2">推理引擎 <span class="text-xs font-normal text-slate-500">V2-16 双引擎</span></h3>
+          <div id="engineSwitchBox" class="text-xs text-slate-500">加载中…</div>
+        </div>
+        <div class="card p-4">
+          <h3 class="font-medium mb-2">SHACL 校验引擎 <span class="text-xs font-normal text-slate-500">V2-17 双跑</span></h3>
+          <div id="shaclEngineBox" class="text-xs text-slate-500">加载中…</div>
+          <p class="mt-2 text-xs text-slate-400">Jena 侧经 Java 子进程执行（与推理服务同一 Jena/RDF 栈、同一形状文件）；失败自动回退本地并提示。</p>
+        </div>
+        <div class="card p-4">
+          <h3 class="font-medium mb-3">选择本体</h3>
+          <select id="inferOntology" class="w-full mb-3" onchange="loadInference()"></select>
+          <p class="text-xs text-slate-400">下方两块推理：① 业务影响推理（实例值变化 → 下游影响）；② 模式层推理（本体公理推导，按上方引擎执行）。</p>
+        </div>
+        <div class="card p-4">
+          <h3 class="font-medium mb-2">业务影响推理 <span class="text-xs font-normal text-slate-500">实例值变化 → 下游业务影响</span></h3>
+          <p class="text-xs text-slate-400 mb-3">例：采购订单的审批日期推迟 3 天 → 推断引用该订单的后续计划节点哪些日期需要联动。规则：R1 直接引用回溯、R2 时间链传导（一跳），结果需人工确认。</p>
+          <div class="space-y-2">
+            <div><label>目标实例</label>
+              <div class="labeled-select" id="impactInstanceBox">
+                <div class="ls-trigger" id="impactInstanceTrigger"></div>
+                <div class="ls-panel hidden" id="impactInstancePanel"></div>
+                <input type="hidden" id="impactInstance" value="" />
+              </div>
+            </div>
+            <div><label>变化属性</label>
+              <div class="labeled-select" id="impactAttributeBox">
+                <div class="ls-trigger" id="impactAttributeTrigger"></div>
+                <div class="ls-panel hidden" id="impactAttributePanel"></div>
+                <input type="hidden" id="impactAttribute" value="" />
+              </div>
+            </div>
+            <div><label>新值 <span class="text-slate-500">(日期属性建议填 YYYY-MM-DD)</span></label>
+              <input id="impactNewValue" class="w-full" placeholder="如 2026-11-01" />
+            </div>
+            <button class="btn" onclick="runImpactInference()">运行影响推理</button>
+          </div>
+        </div>
+      </div>
+      <div class="col-span-12 lg:col-span-8 flex flex-col gap-4">
+        <div class="card p-4">
+          <h3 class="font-medium mb-2">影响推理结果</h3>
+          <div id="impactResult" class="text-sm text-slate-500">选择实例与变化属性后点击「运行影响推理」。</div>
+        </div>
+        <div class="card p-4">
+          <div class="flex items-center justify-between mb-1">
+            <h3 class="font-medium">模式层推理（OWL2-RL 风格）<span id="inferenceEngineBadge" class="ml-2 text-xs font-normal"></span></h3>
+            <span class="text-xs text-slate-500">公理推导：inverseOf 对称性 / subClassOf 传递 / 属性域值域继承（与具体实例无关）</span>
+          </div>
+          <div id="inferenceDegradeBar" class="hidden mb-2 text-xs rounded border border-amber-500/40 bg-amber-500/10 text-amber-300 px-3 py-2 leading-relaxed"></div>
+          <div id="inferenceRemoteInfo" class="hidden mb-2 text-xs rounded border border-sky-500/40 bg-sky-500/10 text-sky-300 px-3 py-2 leading-relaxed"></div>
+          <div id="inferenceSteps" class="space-y-2 max-h-[400px] overflow-auto"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 数据字典页（M1-A / V2-01：词条管理 + 联邦查询 + 审计） -->
+    <section id="dictionary" class="tab-content hidden grid grid-cols-12 gap-4">
+      <div class="col-span-12 lg:col-span-7">
+        <div class="card p-4">
+          <div class="flex items-center justify-between mb-2">
+            <div>
+              <h3 class="font-medium mb-1">数据字典词条</h3>
+              <div class="text-xs text-slate-500">规范术语 = 跨系统统一语义：把同一业务含义绑定到各系统的键字段。查询解析顺序：精确 → 同义词 → 确定性语义近似（不猜测）；歧义时列候选+置信度交人工确认，确认后晋升为同义词即走精确匹配。</div>
+            </div>
+            <button class="btn" type="button" onclick="openDictTermEditor()">＋ 新建词条</button>
+          </div>
+          <div id="dictTermEditor" class="hidden mb-3 border border-slate-700/60 rounded-lg p-3 bg-slate-900/40"></div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs border-collapse">
+              <thead><tr class="text-slate-400">
+                <th class="border-b border-slate-700 p-1 text-left">规范术语</th>
+                <th class="border-b border-slate-700 p-1 text-left">对象 / 属性</th>
+                <th class="border-b border-slate-700 p-1 text-left">同义词</th>
+                <th class="border-b border-slate-700 p-1 text-left">系统绑定</th>
+                <th class="border-b border-slate-700 p-1 text-left">权威来源</th>
+                <th class="border-b border-slate-700 p-1 text-left w-28">操作</th>
+              </tr></thead>
+              <tbody id="dictTermsBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div class="col-span-12 lg:col-span-5">
+        <div class="card p-4">
+          <h3 class="font-medium mb-1">联邦查询</h3>
+          <div class="text-xs text-slate-500 mb-2">按各覆盖系统自己的字段名并行只读查询，语义归一后合并。成本护栏：可先 dry_run 预览成本；全量拉取系统超声明上限时，需确认后才执行（也可取消）。</div>
+          <div class="grid grid-cols-2 gap-2 text-sm">
+            <div class="col-span-2"><label class="text-xs text-slate-400">词条 / 同义词</label><input id="dictLookupTerm" class="w-full" placeholder="如：PN码 / PN号 / PN"></div>
+            <div><label class="text-xs text-slate-400">键值</label><input id="dictLookupValue" class="w-full font-mono text-xs" placeholder="如：PN-100001"></div>
+            <div><label class="text-xs text-slate-400">limit（每系统）</label><input id="dictLookupLimit" type="number" class="w-full" value="50" min="1" max="500"></div>
+            <div class="col-span-2"><label class="text-xs text-slate-400">限定系统（逗号分隔；连接 id 或显示名；留空 = 全部覆盖系统）</label><input id="dictLookupSystems" class="w-full font-mono text-xs" placeholder="如：conn-crm, PLM系统"></div>
+          </div>
+          <div class="flex items-center gap-2 mt-3">
+            <button class="btn" type="button" onclick="dictLookup(false)">查询</button>
+            <button class="btn secondary" type="button" onclick="dictLookup(true)">成本预览 (dry_run)</button>
+            <button id="dictConfirmBtn" class="btn hidden" type="button" onclick="dictLookup(false, true)">确认执行</button>
+          </div>
+        </div>
+        <div class="card p-4 mt-4">
+          <h3 class="font-medium mb-1">field_map 来源盘点</h3>
+          <div class="text-xs text-slate-500 mb-2">explicit = 连接显式配置；dictionary = 由字典词条绑定生成。同一数据源，入库与查询行为一致；改字典即同时改两个方向。</div>
+          <div id="dictFmSources" class="text-xs text-slate-300 space-y-1">加载中…</div>
+        </div>
+        <div class="card p-4 mt-4">
+          <h3 class="font-medium mb-1">映射模板 <span class="text-xs font-normal text-slate-500">（HF-14）</span></h3>
+          <div class="text-xs text-slate-500 mb-2">导入审批通过后自动沉淀「源表字段 → 本体属性」的 field_map，随项目归属（mapping_templates 资产）。重复导入同源表可在导入页套用；能力执行时 lookup 维度值先过字典别名归一化（值级别名 → 标准值；miss 不改变行为，变更即时生效、不产生能力新版本）。注意边界：值级别名（什么叫什么）进字典；计算口径（怎么算）留在能力表达式。</div>
+          <div id="dictTplEditor" class="hidden mb-2 border border-slate-700/60 rounded-lg p-2 bg-slate-900/40"></div>
+          <div id="dictTplBody" class="text-xs text-slate-300 space-y-1">加载中…</div>
+        </div>
+      </div>
+      <div class="col-span-12">
+        <div class="card p-4">
+          <h3 class="font-medium mb-2">查询结果</h3>
+          <div id="dictResult" class="text-xs text-slate-500">执行一次联邦查询后在此展示（状态 / 成本 / 各系统明细 / 合并结果 / 未覆盖系统）。</div>
+        </div>
+      </div>
+      <div class="col-span-12">
+        <div class="card p-4">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="font-medium mb-0">查询审计（term_lookup_audit）</h3>
+            <button class="btn secondary" type="button" onclick="loadDictAudit()">刷新</button>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs border-collapse">
+              <thead><tr class="text-slate-400">
+                <th class="border-b border-slate-700 p-1 text-left">时间</th>
+                <th class="border-b border-slate-700 p-1 text-left">输入词</th>
+                <th class="border-b border-slate-700 p-1 text-left">键值</th>
+                <th class="border-b border-slate-700 p-1 text-left">解析</th>
+                <th class="border-b border-slate-700 p-1 text-left">状态</th>
+                <th class="border-b border-slate-700 p-1 text-left">各系统行数</th>
+                <th class="border-b border-slate-700 p-1 text-right">耗时(ms)</th>
+                <th class="border-b border-slate-700 p-1 text-left">调用方</th>
+              </tr></thead>
+              <tbody id="dictAuditBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 能力页（M1-B / V2-04 首片：能力注册 + 公式引擎 + 批量执行 + 四要素溯源） -->
+    <section id="capability" class="tab-content hidden grid grid-cols-12 gap-4">
+      <div class="col-span-12 lg:col-span-7">
+        <div class="card p-4">
+          <div class="flex items-center justify-between mb-2 gap-2">
+            <div>
+              <h3 class="font-medium text-sm text-slate-200 mb-1">能力（派生型 · 公式）</h3>
+              <div class="text-xs text-slate-500 leading-relaxed">
+                能力 = 绑定对象类型的表达式：<span class="font-mono">lookup(对象类型, 维度, 属性)</span> 查引用基线、<span class="font-mono">ref('能力名')</span> 引用其他已发布能力。<b>null 传播</b>（算术遇 null 得 null，禁止当 0，须 <span class="font-mono">if_null()</span> 显式守卫）。
+                版本化：草稿 → 发布（锁定引用版本）；已发布能力内容变更自动发新版（minor+1，旧版可溯源）。被引用的能力不可删除。
+              </div>
+            </div>
+            <div class="flex gap-2 shrink-0">
+              <select id="capFilterStatus" class="w-24" onchange="loadCapabilities()">
+                <option value="">全部状态</option>
+                <option value="draft">草稿</option>
+                <option value="active">已发布</option>
+                <option value="deprecated">已弃用</option>
+              </select>
+              <button class="btn" type="button" onclick="openCapEditor()">＋ 新建能力</button>
+            </div>
+          </div>
+          <div class="flex gap-2 mb-3 bg-slate-900/50 p-1 rounded-lg inline-flex">
+            <button class="subtab active" id="capSubtabForm" onclick="setCapMode('form')">表单建模</button>
+            <button class="subtab" id="capSubtabAi" onclick="setCapMode('ai')">AI 生成</button>
+          </div>
+
+          <div id="capModeForm">
+            <div id="capEditor" class="hidden mb-3 border border-slate-700/60 rounded-lg p-3 bg-slate-900/40"></div>
+            <div id="capValidateBox" class="hidden mb-3 text-xs"></div>
+            <div class="overflow-x-auto">
+              <table class="w-full text-xs border-collapse">
+                <thead><tr class="text-slate-400">
+                  <th class="border-b border-slate-700 p-1.5 text-left">name</th>
+                  <th class="border-b border-slate-700 p-1.5 text-left">显示名</th>
+                  <th class="border-b border-slate-700 p-1.5 text-left">对象类型</th>
+                  <th class="border-b border-slate-700 p-1.5 text-left">输出属性</th>
+                  <th class="border-b border-slate-700 p-1.5 text-left">版本</th>
+                  <th class="border-b border-slate-700 p-1.5 text-left">状态</th>
+                  <th class="border-b border-slate-700 p-1.5 text-left whitespace-nowrap">操作</th>
+                </tr></thead>
+                <tbody id="capListBody"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="capModeAi" class="hidden">
+            <label class="text-sm text-slate-300">用自然语言描述业务场景，AI 结合所选本体的对象模型生成派生型公式能力</label>
+            <div class="mt-2">
+              <label class="text-xs text-slate-400">关联本体（作为对象模型上下文）</label>
+              <select id="capOntology" class="w-full"></select>
+            </div>
+            <textarea id="capAiText" rows="5" class="w-full mt-2" placeholder="例如：维保服务成本 = 工时成本 + 原材料成本；成本 = 上门率 × 标准工日 × 日费；请生成这些能力的公式表达式。"></textarea>
+            <div class="flex gap-2 mt-3 items-center">
+              <button class="btn" onclick="generateCapabilitiesFromText()" id="btnCapAiGen">开始生成</button>
+              <span class="text-xs text-slate-500 self-center">生成结果逐条经公式校验后落库（草稿），可继续「校验 → 发布」</span>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="col-span-12 lg:col-span-5">
+        <div class="card p-4">
+          <h3 class="font-medium text-sm text-slate-200 mb-1">执行</h3>
+          <div class="text-xs text-slate-500 mb-2 leading-relaxed">单实例：对指定实例执行并写回输出属性 + <span class="font-mono">__capability__</span> 元数据（源字段不覆盖）。批量：对象类型全部实例逐条执行，单实例错误不中断，<b>null 结果显式计数（null ≠ 0）</b>。源连接型实例走联邦读：执行前展示<b>成本提示（可取消）</b>，确认后执行；派生值仅落派生图（非权威），不写权威存储、不写回源系统。</div>
+          <div class="grid grid-cols-2 gap-2 text-sm">
+            <div class="col-span-2"><label class="text-xs text-slate-400">能力 name / id</label><input id="capExecName" class="w-full font-mono text-xs" placeholder="如 cap_onsite_rate_d3"></div>
+            <div class="col-span-2"><label class="text-xs text-slate-400">实例 record_id（单实例执行）</label><input id="capExecInstanceId" class="w-full font-mono text-xs" placeholder="record_id"></div>
+            <div><label class="text-xs text-slate-400">批量 limit</label><input id="capBatchLimit" type="number" class="w-full" value="100" min="1" max="10000"></div>
+            <div class="flex items-end"><label class="text-xs text-slate-400 flex items-center gap-1"><input type="checkbox" id="capBatchDryRun"> dry_run（不写回）</label></div>
+          </div>
+          <div class="flex items-center gap-2 mt-3">
+            <button class="btn" type="button" onclick="capExecuteSingle()">单实例执行</button>
+            <button class="btn secondary" type="button" onclick="capExecuteBatch()">批量执行</button>
+            <button class="btn secondary" type="button" onclick="capPreviewCost()" title="只读预览批量执行的联邦读成本（不产生任何写）">成本预览</button>
+          </div>
+        </div>
+        <div class="card p-4 mt-4">
+          <h3 class="font-medium text-sm text-slate-200 mb-1">执行结果（四要素溯源）</h3>
+          <div id="capExecResult" class="text-xs text-slate-500">执行后显示：值 / 错误码 / 溯源（能力版本 + 输入实例 + lookup 命中 record_id 与原始值）。</div>
+        </div>
+      </div>
+      <div class="col-span-12">
+        <div class="card p-4">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="font-medium text-sm text-slate-200">批量执行明细</h3>
+            <div id="capBatchSummary" class="text-xs text-slate-400"></div>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs border-collapse">
+              <thead><tr class="text-slate-400">
+                <th class="border-b border-slate-700 p-1.5 text-left">instance_id</th>
+                <th class="border-b border-slate-700 p-1.5 text-left">status</th>
+                <th class="border-b border-slate-700 p-1.5 text-left">value</th>
+                <th class="border-b border-slate-700 p-1.5 text-left">error_code</th>
+                <th class="border-b border-slate-700 p-1.5 text-left">版本</th>
+                <th class="border-b border-slate-700 p-1.5 text-left w-72">trace（lookup 命中）</th>
+              </tr></thead>
+              <tbody id="capBatchBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div class="col-span-12">
+        <div class="card p-4">
+          <h3 class="font-medium text-sm text-slate-200 mb-2" id="capPanelTitle">版本历史 / 依赖</h3>
+          <div id="capPanel" class="text-xs text-slate-500">点击列表「版本」或「依赖」在此查看。</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 变更审批页（V2-07 / M2-E） -->
+    <section id="approvals" class="tab-content hidden grid grid-cols-12 gap-4">
+      <div class="col-span-12">
+        <div class="card p-4">
+          <div class="flex items-center gap-3 flex-wrap">
+            <h3 class="font-medium text-sm text-slate-200">变更审批（V2-07：兼容性自动判定 / 大版本审批 / 状态机）</h3>
+            <select id="csFilterStatus" class="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs" onchange="loadChangesets()">
+              <option value="">全部状态</option><option value="pending">待审批</option><option value="approved">已通过</option><option value="rejected">已拒绝</option><option value="withdrawn">已撤回</option><option value="abandoned">已放弃</option><option value="archived">已归档</option>
+            </select>
+            <button class="btn secondary text-xs" onclick="loadChangesets()">刷新</button>
+            <span class="text-[11px] text-slate-500">兼容变更（新增可选属性/放宽取值范围等）直接升小版本发布；不兼容变更（删属性/改类型/主键变化/收窄范围/删对象等）须升大版本＋审批，通过前对外仍是旧版本。</span>
+          </div>
+          <div id="csList" class="mt-3 overflow-x-auto"></div>
+          <div id="csDetail" class="mt-3 hidden"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 凭据映射页（V2-14i 身份联邦，M2-B 后端已交付，本页 = 映射管理 UI） -->
+    <section id="credentials" class="tab-content hidden grid grid-cols-12 gap-4">
+      <div class="col-span-12">
+        <div class="card p-4">
+          <div class="flex items-center gap-3 flex-wrap">
+            <h3 class="font-medium text-sm text-slate-200">凭据映射管理（身份联邦）</h3>
+            <span id="credUserBox" class="hidden items-center gap-2 text-xs">
+              <label for="credUser" class="text-slate-400">管理用户（admin）</label>
+              <select id="credUser" class="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs" onchange="loadCredentials()"></select>
+            </span>
+            <button id="credNewBtn" class="btn text-xs" onclick="openCredEditor()">＋ 新建映射</button>
+            <span id="credSummary" class="text-xs text-slate-400"></span>
+          </div>
+          <ul class="mt-2 space-y-1 text-xs text-slate-400 list-disc pl-4">
+            <li>凭据映射 = 「我的平台账号 → 外部系统账号」对应关系。联邦代查 / 委托接入（V2-02 / V2-14）按此映射以<b class="text-slate-300">你的身份</b>解析凭据、代查外部系统；缺映射时对应系统被 403 拒绝（不回退匿名）。</li>
+            <li>凭据明文<b class="text-slate-300">仅提交时传入一次</b>，本地加密存储后页面与接口<b class="text-slate-300">永不回显明文</b>（列表只展示「已加密存储 / 缺失」状态）。需更换凭据时请删除后重建。</li>
+            <li>映射绑定 MCP 页的「数据源连接」，先在 MCP 页创建连接再回来建映射。</li>
+          </ul>
+          <div id="credEditor" class="mt-3 hidden"></div>
+          <div id="credTable" class="mt-2 overflow-x-auto"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 审计页（V2-09 / M2-D，仅 admin） -->
+    <section id="audit" class="tab-content hidden grid grid-cols-12 gap-4">
+      <div class="col-span-12">
+        <div class="card p-4">
+          <div class="flex items-center gap-3 flex-wrap">
+            <h3 class="font-medium text-sm text-slate-200">审计日志（V2-09：append-only，无修改/删除接口 INV-4）</h3>
+            <input id="auditActor" class="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs" placeholder="操作者" />
+            <input id="auditAction" class="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs" placeholder="动作（如 ontology_update）" />
+            <input id="auditTarget" class="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs" placeholder="对象（id/名称）" />
+            <input id="auditStart" type="date" class="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs" title="起始日期" />
+            <input id="auditEnd" type="date" class="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs" title="结束日期" />
+            <button class="btn text-xs" onclick="loadAuditLog()">检索</button>
+            <button class="btn secondary text-xs" onclick="exportAudit('csv')">导出 CSV</button>
+            <button class="btn secondary text-xs" onclick="exportAudit('jsonl')">导出 JSONL</button>
+          </div>
+          <div id="auditSummary" class="mt-2 text-xs text-slate-400"></div>
+          <div id="auditTable" class="mt-2 overflow-x-auto"></div>
+          <div id="auditPager" class="mt-2 flex items-center gap-2 text-xs"></div>
+          <div id="auditDetail" class="mt-3 hidden"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- MCP 页 -->
+    <!-- 数据健康度（V2-21 / M3-C）：四维 + 对象/属性钻取 + 趋势（口径/规模标注） -->
+    <section id="quality" class="tab-content hidden grid grid-cols-12 gap-4">
+      <div class="col-span-12 flex items-start justify-between gap-2 flex-wrap">
+        <div>
+          <h3 class="font-medium text-sm text-slate-200 mb-1">数据健康度（V2-21 核心四维）</h3>
+          <div class="text-xs text-slate-500 leading-relaxed">
+            完整性（键/必填填充率、关系指向解析率）· 唯一性（stable_key 重复率）· 合规性（SHACL 违规率按属性细分、枚举值域命中率）· 新鲜度（按来源连接，陈旧阈值可配）。
+            指标观测/告警为主，不阻断；恒伴随规模展示；趋势线标注口径/规模变化（caliber_changed 不等同于质量下降）。
+            执行通道：local_snapshot（键/关系/新鲜度）· local_full（上传值全量）· governance_sampled（源连接治理身份采样）· source_required（显式标记未读源）。
+          </div>
+        </div>
+        <div class="flex gap-2 shrink-0">
+          <select id="qualityOntology" class="w-56" onchange="loadQuality()"></select>
+          <button class="btn" type="button" onclick="qualityEvaluate()">立即评估（记快照）</button>
+          <button class="btn secondary" type="button" onclick="loadQualityTrend()">刷新趋势</button>
+        </div>
+      </div>
+      <div class="col-span-12 grid grid-cols-2 lg:grid-cols-4 gap-3" id="qualitySummary"></div>
+      <div class="col-span-12" id="qualityCaliberNote"></div>
+      <div class="col-span-12 lg:col-span-8">
+        <div class="card p-4">
+          <h3 class="font-medium text-sm text-slate-200 mb-2">对象级指标（点击对象钻取属性级）</h3>
+          <div id="qualityObjects"></div>
+        </div>
+      </div>
+      <div class="col-span-12 lg:col-span-4">
+        <div class="card p-4">
+          <h3 class="font-medium text-sm text-slate-200 mb-2">新鲜度（按来源连接）</h3>
+          <div id="qualityTimeliness"></div>
+        </div>
+        <div class="card p-4 mt-4">
+          <h3 class="font-medium text-sm text-slate-200 mb-2">属性钻取</h3>
+          <div id="qualityDrill" class="text-xs text-slate-500">请选择左侧对象</div>
+        </div>
+      </div>
+      <div class="col-span-12">
+        <div class="card p-4">
+          <h3 class="font-medium text-sm text-slate-200 mb-2">质量趋势（快照序列；基线=首次全量入库）</h3>
+          <div id="qualityTrend"></div>
+        </div>
+      </div>
+    </section>
+
+    <section id="alignment" class="tab-content hidden grid grid-cols-12 gap-4">
+      <div class="col-span-12 flex items-start justify-between gap-2 flex-wrap">
+        <div>
+          <h3 class="font-medium text-sm text-slate-200 mb-1">跨本体对齐（V2-02：候选检测 / 等价声明 / 多 owner 会签 / 冲突权威源决策）</h3>
+          <div class="text-xs text-slate-500 leading-relaxed">
+            候选检测基于 key overlap / common origin / semantic / structural 四类信号＋置信度（仅取双方对本体可见的对；被拒对证据显著变化才重提）。
+            等价声明进入多 owner 会签：一票否决；owner 缺位时租户管理员可代行（须给原因并留审计）；
+            属性冲突（值域 / 必填 / 主键）必须先显式指定权威源（a/b）才允许批准，不自动合并。
+          </div>
+        </div>
+        <div class="flex gap-2 shrink-0">
+          <button class="btn" type="button" onclick="alignDetect()">候选检测</button>
+          <select id="alignStatus" class="w-28" onchange="alignLoadDecls()">
+            <option value="">全部状态</option>
+            <option value="pending">待会签</option>
+            <option value="approved">已生效</option>
+            <option value="rejected">已拒绝</option>
+            <option value="withdrawn">已撤回</option>
+          </select>
+          <button class="btn secondary" type="button" onclick="alignLoadDecls()">刷新声明</button>
+        </div>
+      </div>
+      <div class="col-span-12 lg:col-span-7">
+        <div class="card p-4">
+          <h3 class="font-medium text-sm text-slate-200 mb-2">候选对齐对（展开查看对象级信号与证据）</h3>
+          <div id="alignCands" class="text-xs text-slate-500">点击「候选检测」扫描</div>
+        </div>
+      </div>
+      <div class="col-span-12 lg:col-span-5">
+        <div class="card p-4">
+          <h3 class="font-medium text-sm text-slate-200 mb-2">等价声明（会签进度 / 冲突）</h3>
+          <div id="alignDecls" class="text-xs text-slate-500">暂无数据</div>
+        </div>
+      </div>
+      <div class="col-span-12">
+        <div class="card p-4" id="alignDetailCard" style="display:none">
+          <div id="alignDetail"></div>
+        </div>
+      </div>
+      <!-- 跨本体融合（V2-02 / M4-A③）：融合申请/会签/执行 + 虚拟融合查询 + 版本管理 -->
+      <div class="col-span-12">
+        <div class="card p-4">
+          <div class="flex items-center justify-between flex-wrap gap-2 mb-2">
+            <div>
+              <h3 class="font-medium text-sm text-slate-200 mb-1">跨本体融合（V2-02 M4-A③：融合申请 / 会签 / 执行 + 虚拟融合查询 + 版本管理）</h3>
+              <div class="text-xs text-slate-500 leading-relaxed">
+                融合申请的等价映射默认由已生效对齐声明自动推导（含冲突权威源决策）；会签方＝全部源本体 owner（一票否决，同 owner 即签即生效，owner 缺位管理员可代行）。
+                会签通过后「执行融合」物化派生融合本体（原本体不可变）；重执行/调整映射按源当前状态产生新版本。
+                融合查询为虚拟查询：快照 join＋键对齐＋分渠道取数，实例/快照不动；同键合并一条（双来源标记）、异键多条；冲突双值并存或权威源取值，不静默覆盖。
+              </div>
+            </div>
+            <div class="flex gap-2 shrink-0 flex-wrap">
+              <button class="btn" type="button" onclick="fuCreate()">发起融合申请</button>
+              <select id="fuStatus" class="w-28" onchange="fuLoad()">
+                <option value="">全部状态</option>
+                <option value="pending">待会签</option>
+                <option value="approved">已生效</option>
+                <option value="rejected">已拒绝</option>
+                <option value="withdrawn">已撤回</option>
+              </select>
+              <button class="btn secondary" type="button" onclick="fuLoad()">刷新</button>
+            </div>
+          </div>
+          <div id="fuRequests" class="text-xs text-slate-500">暂无数据</div>
+        </div>
+      </div>
+      <div class="col-span-12 lg:col-span-6">
+        <div class="card p-4">
+          <h3 class="font-medium text-sm text-slate-200 mb-2">虚拟融合查询（只读；同键一条双来源标记 / 异键多条）</h3>
+          <div class="grid grid-cols-12 gap-2 mb-2">
+            <select id="fuQueryTarget" class="col-span-12"></select>
+            <input id="fuQueryKey" class="col-span-12 lg:col-span-6" type="text" placeholder="stable_key 值（可选，精确匹配）">
+            <input id="fuQueryObj" class="col-span-12 lg:col-span-4" type="text" placeholder="融合对象 id/名（可选）">
+            <input id="fuQueryVer" class="col-span-12 lg:col-span-2" type="text" placeholder="版本（可选）">
+          </div>
+          <button class="btn" type="button" onclick="fuQuery()">融合查询</button>
+          <div id="fuResults" class="mt-2 text-xs text-slate-500">选择一个融合申请后查询</div>
+        </div>
+      </div>
+      <div class="col-span-12 lg:col-span-6">
+        <div class="card p-4">
+          <h3 class="font-medium text-sm text-slate-200 mb-2">融合本体版本（历史 / 语义 diff / 回滚 / 固定引用）</h3>
+          <div class="grid grid-cols-12 gap-2 mb-2">
+            <select id="fuVerFrom" class="col-span-12 lg:col-span-4"></select>
+            <span class="col-span-12 lg:col-span-1 self-center text-xs text-slate-400">→</span>
+            <select id="fuVerTo" class="col-span-12 lg:col-span-4"></select>
+            <button class="btn secondary col-span-12 lg:col-span-3" type="button" onclick="fuDiff()">语义 diff</button>
+          </div>
+          <div id="fuVersions" class="text-xs text-slate-500">尚无融合本体（对已生效融合申请执行融合后出现）</div>
+        </div>
+      </div>
+    </section>
+
+    <section id="mcp" class="tab-content hidden grid grid-cols-12 gap-4">
+      <div class="col-span-12">
+        <div class="card p-4">
+          <div class="flex flex-wrap items-center gap-x-8 gap-y-2">
+            <h3 class="font-medium text-sm text-slate-200">MCP 接入</h3>
+            <div id="mcpStatusLine" class="text-sm"></div>
+          </div>
+          <div id="mcpProjectLine" class="mt-2 text-xs text-slate-400"></div>
+          <div id="mcpTokenLine" class="mt-2 text-xs text-slate-400"></div>
+          <ul class="mt-2 space-y-1 text-xs text-slate-400 list-disc pl-4">
+            <li><b class="text-slate-300">接入 token（必配）</b>：外部客户端连接本端点需携带 <code class="text-slate-300">Authorization: Bearer &lt;token&gt;</code>（或 URL <code class="text-slate-300">?token=</code>）；未配置/失效时端点一律 401。token 在本页生成/轮换/吊销，旧 token 立即失效。</li>
+            <li><b class="text-slate-300">Streamable HTTP 端点</b>（推荐，2025-03-26 / 2025-06-18 协议）：POST <code class="text-slate-300">/mcp/{项目id}</code> 直接发 JSON-RPC（initialize / tools/list / tools/call…），响应头带 <code class="text-slate-300">Mcp-Session-Id</code>；带 session 头 GET 同路径打开事件流，DELETE 结束会话。会话空闲 30 分钟自动失效（重新 initialize 即可）。</li>
+            <li><b class="text-slate-300">SSE 端点</b>（2024-11-05 兼容）：GET <code class="text-slate-300">/mcp/{项目id}</code>（Accept: text/event-stream）建立 SSE 长连接获知消息端点；POST <code class="text-slate-300">/mcp/{项目id}/messages/</code> 发 JSON-RPC。旧版客户端无需改造，同样需要 token。</li>
+            <li>每个项目一个 MCP Server：按项目区分，不同项目端点独立、可同时发布互不影响。</li>
+            <li>发布粒度是「单个本体」：在本体发布清单中逐项发布/取消发布；同一项目多个已发布本体共享同一端点（工具按 ontology_id 参数区分本体），项目内无任何已发布本体时端点自动下线（连接返回 404 NOT_PUBLISHED）。</li>
+            <li>发布态保存在磁盘：后端重启后发布关系自动恢复，无需重新发布（本体与实例数据不受影响）。</li>
+          </ul>
+        </div>
+      </div>
+      <div class="col-span-12">
+        <div class="card p-4">
+          <h3 class="font-medium mb-3">本体发布清单（当前项目）</h3>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs border-collapse">
+              <thead>
+                <tr class="text-slate-400">
+                  <th class="border-b border-slate-700 p-1 text-left w-12">序号</th>
+                  <th class="border-b border-slate-700 p-1 text-left w-28">本体 ID</th>
+                  <th class="border-b border-slate-700 p-1 text-left">本体名称</th>
+                  <th class="border-b border-slate-700 p-1 text-left">描述</th>
+                  <th class="border-b border-slate-700 p-1 text-center w-16">实体数</th>
+                  <th class="border-b border-slate-700 p-1 text-center w-16">实例数</th>
+                  <th class="border-b border-slate-700 p-1 text-left w-56">管理</th>
+                </tr>
+              </thead>
+              <tbody id="mcpOntoBody"></tbody>
+            </table>
+          </div>
+          <div class="flex items-center justify-between mt-3">
+            <div class="flex gap-2">
+              <button id="mcpPrevBtn" class="btn secondary" onclick="loadMcpOntologies(mcpList.page - 1)">上一页</button>
+              <button id="mcpNextBtn" class="btn secondary" onclick="loadMcpOntologies(mcpList.page + 1)">下一页</button>
+            </div>
+            <div id="mcpPageInfo" class="text-xs text-slate-500"></div>
+          </div>
+        </div>
+      </div>
+      <div class="col-span-12">
+        <div class="card p-4">
+          <div class="flex items-center justify-between mb-2">
+            <h3 class="font-medium mb-0">MCP Server 接入配置（当前项目，可直接粘贴到 AI 平台）</h3>
+            <button id="mcpCopyConfigBtn" class="btn secondary" type="button">⧉ 复制配置</button>
+          </div>
+          <div class="grid grid-cols-12 gap-3">
+            <div class="col-span-12 lg:col-span-7">
+              <pre id="mcpServerConfig" class="text-xs bg-slate-900/60 border border-slate-700/60 rounded-lg p-3 overflow-x-auto m-0"></pre>
+            </div>
+            <div class="col-span-12 lg:col-span-5 text-xs text-slate-400">
+              <div id="mcpConfigHint" class="mb-2 text-slate-300"></div>
+              <ul class="list-disc pl-4 space-y-1 m-0">
+                <li>端口：后端固定监听 <code class="text-slate-300">0.0.0.0:8000</code>，配置中的 <code class="text-slate-300">http://127.0.0.1:8000</code> 即本机直连地址；若 AI 平台不在本机运行，把 <code class="text-slate-300">127.0.0.1</code> 换成运行本平台的机器局域网 IP 即可（后端已监听所有网卡）。</li>
+                <li>粘贴位置：AI 平台的 MCP / MCP Servers 设置（Claude Desktop 的 <code class="text-slate-300">claude_desktop_config.json</code>、Cherry Studio、CodeBuddy、Cursor 等），结构即 <code class="text-slate-300">mcpServers</code>。</li>
+                <li>默认生成 <code class="text-slate-300">"type": "streamableHttp"</code>（Streamable HTTP，推荐，WorkBuddy / Cherry Studio / Cline 等）；Claude Desktop / Cursor 把 type 改成 <code class="text-slate-300">"http"</code>；只支持旧版 SSE 的客户端改成 <code class="text-slate-300">"sse"</code>（URL 不变，<code class="text-slate-300">/messages/</code> 由客户端握手时自动协商）。</li>
+                <li>配置中的 <code class="text-slate-300">Authorization</code> 头即上方接入 token（静态 Bearer，粘贴即连、无 OAuth 授权页）；token 轮换/吊销后旧值立即失效，需刷新本页面重新复制并同步 AI 平台侧配置。</li>
+                <li><b class="text-slate-300">本地 WorkBuddy 特例</b>：其连接器 UI 把自定义 HTTP MCP 一律当作 OAuth 型（会卡在「授权中…」，平台无 OAuth 端点，属 WorkBuddy 客户端限制）——本地接入请改用 <b>stdio 桥</b>：WorkBuddy <code class="text-slate-300">mcp.json</code> 配 <code class="text-slate-300">"type": "stdio"</code> 指向 <code class="text-slate-300">backend/mcp_stdio_bridge.py</code> + <code class="text-slate-300">--project &lt;项目id&gt;</code>（token 由桥内部读取，WorkBuddy 侧无鉴权环节；stdio 配置勿写 <code class="text-slate-300">env</code> 字段），详见 <code class="text-slate-300">docs/MCP接入配置-方案C静态Token.md</code> §三。</li>
+                <li>发布态已持久化：后端重启后发布关系自动恢复，本配置内容不变。</li>
+              </ul>
+            </div>
+          </div>
+        </div>
+      </div>
+      <div class="col-span-12">
+        <div class="card p-4">
+          <div class="flex items-center justify-between mb-2">
+            <div>
+              <h3 class="font-medium mb-1">外部 MCP 数据源连接（入）</h3>
+              <div class="text-xs text-slate-500">对接业务系统的 MCP Server：调用其工具 → 按字段映射生成候选实例 → 到「实例导入」审批后入库。凭据只存环境变量引用（如 ${CRM_TOKEN}），不落明文。</div>
+            </div>
+            <button class="btn" type="button" onclick="openConnEditor()">＋ 新建连接</button>
+          </div>
+          <div id="connDriftBanner" class="hidden mb-3 p-2 rounded-lg border border-rose-700/60 bg-rose-900/30 text-xs text-rose-300"></div>
+          <div id="connDriftPanel" class="hidden mb-3 p-3 rounded-lg border border-amber-700/50 bg-slate-900/40"></div>
+          <div id="connHealthPanel" class="hidden mb-3 p-3 rounded-lg border border-emerald-700/40 bg-slate-900/40"></div>
+          <div id="connEditor" class="hidden mb-3 p-3 rounded-lg border border-slate-700/60 bg-slate-900/40"></div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-xs border-collapse">
+              <thead>
+                <tr class="text-slate-400">
+                  <th class="border-b border-slate-700 p-1 text-left">名称</th>
+                  <th class="border-b border-slate-700 p-1 text-left">传输</th>
+                  <th class="border-b border-slate-700 p-1 text-left">端点</th>
+                  <th class="border-b border-slate-700 p-1 text-left">鉴权</th>
+                  <th class="border-b border-slate-700 p-1 text-left">映射到本体</th>
+                  <th class="border-b border-slate-700 p-1 text-left">schema 健康</th>
+                  <th class="border-b border-slate-700 p-1 text-left">CDC</th>
+                  <th class="border-b border-slate-700 p-1 text-left">工具白名单</th>
+                  <th class="border-b border-slate-700 p-1 text-left w-96">操作</th>
+                </tr>
+              </thead>
+              <tbody id="connTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+      <div class="col-span-12 lg:col-span-6">
+        <div class="card p-4">
+          <h3 class="font-medium mb-3">工具清单</h3>
+          <div id="mcpToolsList" class="space-y-2 max-h-[360px] overflow-auto"></div>
+        </div>
+      </div>
+
+      <div class="col-span-12">
+        <div class="card p-4">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+            <div>
+              <h3 class="font-medium mb-1">按项目工具暴露开关（MCP 工具等级）</h3>
+              <div class="text-xs text-slate-500">按项目控制哪些 MCP 工具对外可用：被停用的工具在 <code>tools/list</code> 中不出现、调用返回 not found（仅影响本项目端点）。默认全部启用。</div>
+            </div>
+            <div class="flex gap-2">
+              <button class="btn secondary" type="button" onclick="setAllMcpTools(true)">全部启用</button>
+              <button class="btn secondary" type="button" onclick="setAllMcpTools(false)">全部停用</button>
+              <button class="btn" type="button" onclick="saveMcpToolConfig()">保存并生效</button>
+            </div>
+          </div>
+          <div id="mcpToolConfigList" class="grid grid-cols-2 lg:grid-cols-3 gap-2 text-xs"></div>
+        </div>
+      </div>
+      <div class="col-span-12 lg:col-span-6">
+        <div class="card p-4">
+          <h3 class="font-medium mb-3">调用示例</h3>
+          <pre id="mcpExample" class="text-xs"></pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- Action 页 -->
+    <section id="action" class="tab-content hidden grid grid-cols-12 gap-4">
+      <div class="col-span-12 lg:col-span-4 flex flex-col gap-4">
+        <div class="card p-4">
+          <div class="flex justify-between items-center mb-1">
+            <h3 class="font-medium">业务动作</h3>
+            <div class="flex gap-2">
+              <button class="btn" onclick="startCreateAction()">+ 新建</button>
+              <button class="btn secondary" onclick="showActionTemplates()">模板</button>
+            </div>
+          </div>
+          <div class="mb-3">
+            <span class="badge" title="V2-13 回写风险分级：低风险映射门禁通过自动回写 / 中风险 AI 三条件评估（无预期外外部影响+原子性+完整性） / 高风险人工确认（签核标识=身份+时间戳）；风险等级调整仅平台管理员，全程审计。">回写风险分级（V2-13）</span>
+          </div>
+          <div class="mb-3">
+            <select id="actionCategoryFilter" class="w-full text-xs" onchange="renderActionList()">
+              <option value="">全部分类</option>
+            </select>
+          </div>
+          <div id="actionList" class="space-y-2 max-h-[520px] overflow-auto pr-1"></div>
+        </div>
+      </div>
+      <div class="col-span-12 lg:col-span-8 flex flex-col gap-4">
+        <div id="actionEditor" class="card p-4 hidden">
+          <div class="flex justify-between items-center mb-3">
+            <h3 class="font-medium" id="actionEditorTitle">新建业务动作</h3>
+            <div class="flex gap-2">
+              <button class="btn success" onclick="saveAction()">保存</button>
+              <button class="btn secondary" onclick="closeActionEditor()">取消</button>
+            </div>
+          </div>
+          <div class="grid grid-cols-2 gap-3 mb-3">
+            <div><label>动作名称 <span class="text-slate-500">*</span></label><input id="actionName" class="w-full" placeholder="例如：同步采购订单到 ERP" /></div>
+            <div><label>业务分类</label>
+              <select id="actionCategory" class="w-full">
+                <option value="">未分类</option>
+                <option value="数据同步">数据同步</option>
+                <option value="审批触发">审批触发</option>
+                <option value="通知推送">通知推送</option>
+                <option value="客户管理">客户管理</option>
+                <option value="库存更新">库存更新</option>
+              </select>
+            </div>
+            <div class="col-span-2"><label>一句话说明</label><input id="actionDescription" class="w-full" placeholder="业务人员能看懂这个 Action 是做什么的" /></div>
+            <div><label>目标连接</label><input id="actionTarget" class="w-full" placeholder="crm_saas / erp_system" /></div>
+            <div><label>调用方式</label>
+              <select id="actionInvokeKind" class="w-full" onchange="onActionKindChange()">
+                <option value="mcp_tool">MCP Tool</option>
+                <option value="webhook">Webhook</option>
+                <option value="rest">REST</option>
+              </select>
+            </div>
+            <div id="actionToolWrap"><label>Tool 名称</label><input id="actionTool" class="w-full" placeholder="upsert_customer" /></div>
+            <div id="actionUrlWrap" class="hidden"><label>URL</label><input id="actionUrl" class="w-full" placeholder="https://api.example.com/customers" /></div>
+            <div id="actionMethodWrap" class="hidden"><label>Method</label>
+              <select id="actionMethod" class="w-full">
+                <option value="POST">POST</option>
+                <option value="PUT">PUT</option>
+                <option value="PATCH">PATCH</option>
+              </select>
+            </div>
+          </div>
+          <div class="mb-3">
+            <div class="flex justify-between items-center mb-2">
+              <label class="m-0">输入字段映射 <span class="text-slate-500">(key = 外部字段名, value = $.对象.属性)</span></label>
+              <button class="text-xs text-blue-400" onclick="addActionInputMapRow()">+ 添加字段</button>
+            </div>
+            <div id="actionInputMapList" class="space-y-2"></div>
+          </div>
+          <div class="grid grid-cols-2 gap-3 mb-3">
+            <div><label>幂等键</label><input id="actionIdempotency" class="w-full" placeholder="customer::{email}" /></div>
+            <div><label>确认策略</label>
+              <select id="actionConfirmation" class="w-full">
+                <option value="human_required">人工确认</option>
+                <option value="auto">自动执行</option>
+              </select>
+            </div>
+          </div>
+          <div class="mb-3">
+            <label>回写风险等级（V2-13，创建后仅管理员可调整）</label>
+            <select id="actionRiskLevel" class="w-full" title="low：映射门禁通过即自动回写；medium：AI 三条件评估通过自动执行、失败/超时/无法判定升级人工确认（失败≠通过）；high：必须人工确认。">
+              <option value="high" selected>高风险（人工确认）</option>
+              <option value="medium">中风险（AI 三条件评估）</option>
+              <option value="low">低风险（门禁通过自动回写）</option>
+            </select>
+          </div>
+          <div class="flex items-center gap-2 mb-2"><input id="actionDryRun" type="checkbox" checked /> <label class="m-0 inline">支持 dry-run</label></div>
+          <p class="text-xs text-slate-400">Action 默认 <code>side_effect=true</code>，会触发外部系统写操作；执行前建议先用 Dry Run 预览。</p>
+        </div>
+
+        <div id="actionRunner" class="card p-4 hidden">
+          <div id="actionRunnerHeader" class="mb-3 pb-3 border-b border-slate-700/50"></div>
+          <div class="flex justify-between items-center mb-3">
+            <h3 class="font-medium">输入参数</h3>
+            <div class="flex gap-2">
+              <button class="btn secondary" onclick="runActionDry()">Dry Run 预览</button>
+              <button class="btn" id="actionExecuteBtn" onclick="runActionExecute()" title="按风险分级触发：低危门禁通过自动回写 / 中危 AI 评估 / 高危生成确认令牌">触发执行</button>
+            </div>
+          </div>
+          <div class="mb-3 p-2 rounded-lg bg-slate-800/40 text-xs text-slate-500">V2-13 回写风险分级：低风险映射门禁通过即自动回写；中风险 AI 三条件评估（无预期外外部影响+原子性+完整性）通过自动执行、失败/超时/无法判定升级人工确认（失败≠通过）；高风险必须人工确认（签核标识=身份+时间戳）。幂等防重、指数退避、熔断告警全程生效；失败场景可重放。</div>
+          <div id="actionForm" class="mb-3 space-y-4"></div>
+          <div id="actionPendingBox" class="hidden mb-3 p-3 rounded-lg border border-amber-600/40 bg-amber-900/20">
+            <div class="flex items-center justify-between mb-2">
+              <span class="text-sm ok">已生成执行计划，请确认后回写</span>
+              <span class="text-xs text-slate-400" id="actionToken"></span>
+            </div>
+            <pre id="actionPlanned" class="mb-2"></pre>
+            <div class="flex gap-2">
+              <button class="btn success" id="actionConfirmBtn" onclick="runActionConfirm()" title="人工确认（签核标识=身份+时间戳）；确认超时将自动取消并留痕">确认并回写</button>
+              <button class="btn secondary" id="actionRejectBtn" onclick="runActionReject()" title="拒绝本次回写（EP-13-03：取消原因与操作者留痕）">拒绝</button>
+            </div>
+          </div>
+          <div id="actionResultBox" class="hidden">
+            <label>执行结果</label>
+            <div id="actionResult" class="text-sm"></div>
+          </div>
+          <div id="actionLogsBox" class="hidden mt-3">
+            <div class="flex items-center justify-between mb-2"><label class="m-0">执行日志</label><button class="text-xs text-slate-400" onclick="loadActionLogs()">刷新</button></div>
+            <div id="actionLogs" class="space-y-2 max-h-[240px] overflow-auto"></div>
+          </div>
+        </div>
+
+        <div id="actionEmpty" class="card p-8">
+          <div class="text-center mb-6">
+            <div class="text-lg font-medium mb-2">业务动作中心</div>
+            <div class="text-sm text-slate-400">把本体数据安全地同步到外部系统，每一步都可预览、可确认、可审计。</div>
+          </div>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-4" id="actionTemplateCards"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 编排页（V2-14 no-code 三面板：节点库 / 画布 / 属性面板） -->
+    <section id="orchestration" class="tab-content hidden grid grid-cols-12 gap-4">
+      <!-- 左：工作流列表 + 节点库 + SOP 生成 -->
+      <div class="col-span-12 lg:col-span-3 flex flex-col gap-4">
+        <div class="card p-4">
+          <div class="flex justify-between items-center mb-3">
+            <h3 class="font-medium">工作流</h3>
+            <button class="btn-primary text-xs" onclick="orchNewWorkflow()">＋ 新建</button>
+          </div>
+          <div id="orchWfList" class="space-y-2 max-h-[220px] overflow-auto"></div>
+        </div>
+        <div class="card p-4">
+          <h3 class="font-medium mb-1">节点库</h3>
+          <div class="text-xs text-slate-500 mb-2">拖到画布（或点击添加）；连线：点输出端口→点目标输入端口</div>
+          <div id="orchNodeLib" class="grid grid-cols-2 gap-2"></div>
+        </div>
+        <div class="card p-4">
+          <h3 class="font-medium mb-2">从 SOP / skill 生成草稿</h3>
+          <textarea id="orchSopText" rows="5" class="w-full text-sm" placeholder="粘贴 SOP / skill 步骤文本，如：&#10;1. 同步订单数据&#10;2. 发送邮件通知&#10;3. 手工打电话确认（暂无自动化能力）"></textarea>
+          <div class="flex gap-2 mt-2">
+            <select id="orchSopType" class="flex-1 text-sm">
+              <option value="sop">SOP</option>
+              <option value="skill">skill</option>
+            </select>
+            <input id="orchSopName" class="flex-1 text-sm" placeholder="工作流名称（可选）">
+          </div>
+          <button class="btn-primary w-full mt-2 text-sm" onclick="orchGenerate()">生成草稿（AI 优先，确定性回退）</button>
+          <div class="text-xs text-slate-500 mt-1">无法 grounded 的步骤将标「能力缺口」节点并阻断发布；不自动发布。</div>
+        </div>
+      </div>
+
+      <!-- 中：画布 -->
+      <div class="col-span-12 lg:col-span-6 flex flex-col gap-3">
+        <div class="card p-3">
+          <div class="flex items-center gap-2 flex-wrap mb-2">
+            <span id="orchWfName" class="font-medium">未选择工作流</span>
+            <span id="orchWfStatus"></span>
+            <span class="flex-1"></span>
+            <button class="btn-ghost text-xs" onclick="orchAutoLayout()">自动布局</button>
+            <button class="btn-ghost text-xs" onclick="orchSaveWorkflow()">保存</button>
+            <button class="btn-ghost text-xs" onclick="orchDryRun()">干跑预览</button>
+            <button class="btn-ghost text-xs" onclick="orchPublishToggle()">发布/撤销</button>
+            <button class="btn-primary text-xs" onclick="orchRun()">运行</button>
+          </div>
+          <div class="flex items-center gap-2 mb-2">
+            <input id="orchRunPayload" class="flex-1 text-xs" placeholder='手动运行 payload（JSON，可空），如 {"order_id": "SO-1"}'>
+            <button class="btn-ghost text-xs" onclick="orchToggleFragment()">片段生成</button>
+          </div>
+          <div id="orchFragmentBox" class="hidden mb-2 text-sm">
+            <div class="text-xs text-slate-400 mb-1">AI 局部补全：自然语言意图 → 结构化片段（仅已绑定 Action，走草稿通道）</div>
+            <textarea id="orchFragmentIntent" rows="2" class="w-full text-sm" placeholder="如：如果订单金额大于 1000，先发邮件审批，再同步 ERP"></textarea>
+            <div class="flex gap-2 mt-1">
+              <select id="orchFragmentAfter" class="flex-1 text-sm"><option value="">锚点：流程末尾/起点</option></select>
+              <button class="btn-primary text-xs" onclick="orchGenerateFragment()">生成</button>
+            </div>
+          </div>
+        </div>
+        <div class="card p-0 overflow-hidden">
+          <div id="orchCanvas" class="relative overflow-auto" style="height: calc(100vh - 250px); min-height: 420px; background-color: #0b1220; background-image: radial-gradient(circle, rgba(148,163,184,.15) 1px, transparent 1px); background-size: 22px 22px;">
+            <div id="orchCanvasInner" class="relative" style="width: 1800px; height: 1100px;">
+              <svg id="orchEdgesSvg" class="absolute inset-0" width="1800" height="1100" fill="none">
+                <defs>
+                  <marker id="orchArrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+                    <path d="M0,0 L8,4 L0,8 z" style="fill:var(--orch-edge)"></path>
+                  </marker>
+                </defs>
+              </svg>
+              <div id="orchNodes" class="absolute inset-0"></div>
+            </div>
+          </div>
+          <div id="orchCanvasHint" class="px-3 py-2 text-xs text-slate-500 border-t border-slate-800">提示：点节点选中后在右侧属性面板编辑；点连线选中可删除；分支节点每个输出端口独立连线。</div>
+        </div>
+        <div id="orchDryRunBox" class="hidden card p-3">
+          <div class="flex justify-between items-center mb-2">
+            <h3 class="font-medium text-sm">干跑预览（零外部调用）</h3>
+            <button class="text-xs text-slate-400" onclick="document.getElementById('orchDryRunBox').classList.add('hidden')">关闭</button>
+          </div>
+          <div id="orchDryRunResult" class="text-xs space-y-1 max-h-[240px] overflow-auto"></div>
+        </div>
+      </div>
+
+      <!-- 右：属性面板 + 运行面板 -->
+      <div class="col-span-12 lg:col-span-3 flex flex-col gap-4">
+        <div class="card p-4">
+          <h3 class="font-medium mb-2">属性</h3>
+          <div id="orchProps" class="text-sm space-y-2">
+            <div class="text-slate-500 text-xs">选择画布中的节点进行编辑；未选中时可配置工作流（名称/触发器）。</div>
+          </div>
+        </div>
+        <div class="card p-4">
+          <div class="flex justify-between items-center mb-2">
+            <h3 class="font-medium">运行</h3>
+            <button class="text-xs text-slate-400" onclick="orchLoadRuns()">刷新</button>
+          </div>
+          <div id="orchRunList" class="space-y-1 max-h-[180px] overflow-auto text-xs"></div>
+          <div id="orchRunDetail" class="hidden mt-3">
+            <div class="text-xs text-slate-400 mb-1" id="orchRunMeta"></div>
+            <div id="orchRunNodes" class="space-y-1 max-h-[220px] overflow-auto text-xs"></div>
+            <div id="orchRunActions" class="flex gap-2 mt-2"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 日志页 -->
+    <section id="logs" class="tab-content hidden flex flex-col gap-4">
+      <div class="card p-4">
+        <div class="flex items-center justify-between mb-3">
+          <h3 id="logPanelTitle" class="font-medium">后端日志</h3>
+          <div class="flex items-center gap-2">
+            <select id="logLevel" class="text-xs py-1 px-2" onchange="renderLogs()">
+              <option value="ALL">全部级别</option>
+              <option value="INFO">INFO</option>
+              <option value="WARNING">WARNING</option>
+              <option value="ERROR">ERROR</option>
+              <option value="DEBUG">DEBUG</option>
+            </select>
+            <input id="logFilter" class="text-xs py-1 px-2" placeholder="按内容/来源/级别过滤" oninput="renderLogs()" />
+            <span id="logCount" class="text-xs text-slate-400"></span>
+            <button class="btn secondary" onclick="loadServerLogs()">后端日志</button>
+            <button class="btn secondary" onclick="loadClientLogs()">本地日志</button>
+            <button class="btn secondary" onclick="clearClientLogs()">清空本地</button>
+          </div>
+        </div>
+        <div id="logList" class="space-y-1 max-h-[480px] overflow-auto text-xs"></div>
+      </div>
+    </section>
+
+    <!-- 设置页 -->
+    <section id="settings" class="tab-content hidden grid grid-cols-12 gap-4">
+      <div class="col-span-12 lg:col-span-4 card p-4">
+        <h3 class="font-medium mb-3">设置</h3>
+        <div class="flex flex-col gap-2 text-sm">
+          <button class="subtab active" id="settingTabLLM" onclick="switchSettingTab('llm')">LLM</button>
+          <button class="subtab" id="settingTabPROJECT" onclick="switchSettingTab('project')">项目</button>
+        </div>
+      </div>
+      <div class="col-span-12 lg:col-span-8 flex flex-col gap-4">
+        <div id="settingsLlm" class="card p-4">
+          <h3 class="font-medium mb-3">LLM Endpoint 设置</h3>
+          <div class="flex gap-2 mb-2" id="llmScopeBar">
+            <button class="subtab active" id="llmScopeUser" onclick="switchLlmScope('user')">我的 LLM（个人独立配置）</button>
+            <button class="subtab" id="llmScopePlatform" onclick="switchLlmScope('platform')" style="display:none">平台默认（管理员）</button>
+          </div>
+          <div id="llmScopeHint" class="text-xs text-slate-500 mb-3"></div>
+          <div class="grid grid-cols-2 gap-3 mb-3">
+            <div><label>Provider</label>
+              <select id="llmProvider" class="w-full">
+                <option value="openai_compatible">OpenAI 兼容</option>
+                <option value="openai">OpenAI</option>
+                <option value="azure">Azure OpenAI</option>
+              </select>
+            </div>
+            <div><label>Model</label><input id="llmModel" class="w-full" placeholder="例如 deepseek-v4-flash" /></div>
+            <div class="col-span-2"><label>Base URL</label><input id="llmBaseUrl" class="w-full" placeholder="https://api.example.com/v1" /></div>
+            <div class="col-span-2"><label>API Key <span id="llmKeyStatus" class="badge draft">未配置</span></label>
+              <div class="flex gap-2">
+                <input id="llmApiKey" type="password" class="w-full" placeholder="保持不变表示不修改" />
+                <button class="btn secondary" onclick="toggleApiKeyVisibility()" id="apiKeyEye">👁</button>
+              </div>
+            </div>
+            <div><label>Temperature</label><input id="llmTemperature" type="number" step="0.1" min="0" max="2" class="w-full" value="0.2" /></div>
+            <div><label>Timeout (s)</label><input id="llmTimeout" type="number" min="1" max="600" class="w-full" value="120" /></div>
+            <div><label>Max Tokens</label><input id="llmMaxTokens" type="number" min="1" max="65536" class="w-full" value="4096" /></div>
+          </div>
+          <div class="flex gap-2 mb-3">
+            <button class="btn" onclick="saveLLMSettings()">保存设置</button>
+            <button class="btn secondary" onclick="testLLMConnection()">测试连通</button>
+          </div>
+          <pre id="llmTestResult" class="hidden text-xs"></pre>
+          <hr class="border-slate-700/50 my-3" />
+          <h4 class="text-sm font-medium mb-2">Prompt 模板</h4>
+          <div class="grid grid-cols-2 gap-3">
+            <div><label>本体生成</label><textarea id="promptOntologyGeneration" rows="2" class="w-full text-xs"></textarea></div>
+            <div><label>实例抽取</label><textarea id="promptInstanceExtraction" rows="2" class="w-full text-xs"></textarea></div>
+            <div><label>文档逆向</label><textarea id="promptReverseEngineering" rows="2" class="w-full text-xs"></textarea></div>
+            <div><label>知识图谱</label><textarea id="promptKgConstruction" rows="2" class="w-full text-xs"></textarea></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 使用教程（frontend/tutorial/ 独立数据 + 独立版本号，规则参考 knowledgeOS） -->
+    <!-- V2-05 用户与授权（仅管理员可见） -->
+    <section id="users" class="tab-content hidden grid grid-cols-12 gap-4">
+      <div class="col-span-12 lg:col-span-7 card p-4">
+        <div class="flex items-center justify-between mb-3">
+          <div class="text-sm font-semibold">用户与角色授权</div>
+          <button class="btn secondary" onclick="loadAuthUsers()">刷新</button>
+        </div>
+        <div class="text-xs text-slate-500 mb-2">角色调整即时生效（无需重新登录）；资源级授权按项目 ID 生效，选择「显式拒绝」即不授权。</div>
+        <div class="overflow-auto">
+          <table class="w-full text-xs">
+            <thead><tr class="text-slate-400">
+              <th class="text-left py-2">账号</th><th>角色</th><th>部门</th><th>项目授权</th><th>级别</th><th>操作</th>
+            </tr></thead>
+            <tbody id="authUserTableBody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="col-span-12 lg:col-span-5 card p-4">
+        <div class="text-sm font-semibold mb-3">新增用户</div>
+        <label class="op-login-label">账号<input id="newAuthUsername" class="op-login-input" /></label>
+        <label class="op-login-label">初始密码（可选，至少 8 位）<input id="newAuthPassword" type="password" class="op-login-input" placeholder="留空使用系统默认初始密码" /></label>
+        <div class="text-[11px] text-slate-500 mb-2">留空时使用系统默认初始密码（123456a?），该用户首次登录将被强制改密</div>
+        <label class="op-login-label">角色
+          <select id="newAuthRole" class="op-login-input">
+            <option value="viewer">只读</option><option value="modeler">建模人</option>
+            <option value="reviewer">审核人</option><option value="admin">管理员</option>
+          </select>
+        </label>
+        <label class="op-login-label">部门
+          <select id="newAuthDept" class="op-login-input"><option value="">（未分配）</option></select>
+        </label>
+        <div class="mt-4 space-y-2">
+          <button id="createAuthUserBtn" class="btn w-full" onclick="createAuthUser()">创建用户</button>
+          <div class="flex gap-2 items-center">
+            <input id="authImportFile" type="file" accept=".xlsx" class="op-login-input" />
+            <button id="btnAuthImport" class="btn secondary" onclick="importAuthUsers()">导入 Excel</button>
+          </div>
+          <div class="text-[11px] text-slate-500">支持 .xlsx 批量添加用户，表头：账号/密码/角色/部门/租户/权限。失败行返回明细。</div>
+        </div>
+        <div class="text-sm font-semibold mt-6 mb-2">授权与鉴权审计</div>
+        <div id="authAuditBody" class="text-xs text-slate-400" style="max-height:260px;overflow:auto"></div>
+      </div>
+    </section>
+
+    <section id="tutorial" class="tab-content hidden">
+      <div class="flex gap-4 items-start">
+        <div class="w-56 shrink-0 card p-3 sticky top-0" style="max-height: calc(100vh - 120px); overflow: auto;">
+          <div id="tutVersion" class="text-xs text-slate-400 mb-2 leading-relaxed"></div>
+          <div id="tutToc" class="tut-toc"></div>
+        </div>
+        <div class="flex-1 card p-5" style="min-width: 0;">
+          <div id="tutContent" class="tut-md">
+            <div class="p-4 text-sm text-slate-400">点击左侧章节开始阅读…</div>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section id="resources" class="tab-content hidden">
+      <div class="card p-5">
+        <div class="flex items-center justify-between gap-3 mb-3 flex-wrap">
+          <h2 class="text-base font-semibold">资源下载</h2>
+          <span class="text-xs text-slate-500">下载平台资源（如用户侧 Skill 包），导入到支持 Skill 的外部 AI 平台后，即可按指南更便捷地调用本体平台。</span>
+        </div>
+        <div id="resourcesList" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
+        <div id="resourcesEmpty" class="hidden p-8 text-center text-sm text-slate-500">暂无可用资源</div>
+      </div>
+    </section>
+  </main>
+  </div>
+
+  <!-- 彩蛋：按住 Alt 连点 Logo 5 次弹出开发者信息；鼠标靠近「×」弹框随机躲闪；Esc（或抓到 × 点击）关闭 -->
+  <div id="devEasterModal" class="hidden"
+       style="position:fixed; z-index:1000; width:min(360px, calc(100vw - 32px)); left:50%; top:50%; transform:translate(-50%,-50%); transition:left .25s ease-out, top .25s ease-out;">
+    <div class="panel p-5" style="box-shadow:0 16px 48px rgba(0,0,0,.55);">
+      <div class="flex items-start justify-between mb-3">
+        <div class="text-[11px] text-slate-500 tracking-[0.2em]">DEVELOPER</div>
+        <button id="devEasterClose" title="关闭"
+                class="w-6 h-6 flex items-center justify-center rounded text-slate-400 hover:text-white hover:bg-slate-700/50 text-base leading-none">&times;</button>
+      </div>
+      <div class="text-sm font-semibold">浪潮电子信息产业股份有限公司</div>
+      <div class="text-sm text-slate-300 mt-1.5">智能化转型部&nbsp;&nbsp;李峰</div>
+      <div class="text-sm text-slate-300 mt-1.5">欢迎邮件垂询：<a href="mailto:lif_lc@ieisystem.com" class="text-[#4f8cff] hover:underline">lif_lc@ieisystem.com</a></div>
+      <div class="text-[11px] text-slate-500 mt-4">按 Esc 键关闭</div>
+    </div>
+  </div>
+  <script>
+  (function () {
+    var modal = document.getElementById('devEasterModal');
+    var closeBtn = document.getElementById('devEasterClose');
+    var logo = document.getElementById('brandLogo');
+    if (!modal || !closeBtn || !logo) return;
+
+    var MARGIN = 16, MIN_DIST = 160, TRIGGER_DIST = 56, DODGE_CD = 250;
+    var isOpen = false, lastDodge = 0, altClicks = 0, altTimer = null;
+
+    function centerModal() {
+      modal.style.left = ((window.innerWidth - modal.offsetWidth) / 2) + 'px';
+      modal.style.top = ((window.innerHeight - modal.offsetHeight) / 2) + 'px';
+    }
+
+    function randomDodge(mx, my) {
+      var vw = window.innerWidth, vh = window.innerHeight;
+      var minX = MARGIN + modal.offsetWidth / 2, maxX = vw - MARGIN - modal.offsetWidth / 2;
+      var minY = MARGIN + modal.offsetHeight / 2, maxY = vh - MARGIN - modal.offsetHeight / 2;
+      var cx = minX, cy = minY;
+      for (var i = 0; i < 24; i++) {
+        cx = minX + Math.random() * Math.max(0, maxX - minX);
+        cy = minY + Math.random() * Math.max(0, maxY - minY);
+        if (Math.hypot(cx - mx, cy - my) >= MIN_DIST) break;
+      }
+      modal.style.left = cx + 'px';
+      modal.style.top = cy + 'px';
+    }
+
+    function onMove(e) {
+      if (!isOpen) return;
+      var now = Date.now();
+      if (now - lastDodge < DODGE_CD) return;
+      var r = closeBtn.getBoundingClientRect();
+      var bx = r.left + r.width / 2, by = r.top + r.height / 2;
+      if (Math.hypot(bx - e.clientX, by - e.clientY) < TRIGGER_DIST) {
+        lastDodge = now;
+        randomDodge(e.clientX, e.clientY);
+      }
+    }
+
+    function onKey(e) {
+      if (e.key === 'Escape') { e.stopPropagation(); close(); }
+    }
+
+    function open() {
+      if (isOpen) return;
+      isOpen = true;
+      modal.classList.remove('hidden');
+      centerModal();
+      document.addEventListener('mousemove', onMove);
+      document.addEventListener('keydown', onKey, true);
+    }
+
+    function close() {
+      if (!isOpen) return;
+      isOpen = false;
+      modal.classList.add('hidden');
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('keydown', onKey, true);
+    }
+
+    closeBtn.addEventListener('click', close);
+
+    logo.addEventListener('click', function (e) {
+      if (e.altKey) {
+        altClicks++;
+        clearTimeout(altTimer);
+        altTimer = setTimeout(function () { altClicks = 0; }, 2000);
+        if (altClicks >= 5) { altClicks = 0; open(); }
+      } else {
+        altClicks = 0;
+      }
+    });
+
+    window.addEventListener('keyup', function (e) {
+      if (e.key === 'Alt') altClicks = 0;
+    });
+  })();
+  </script>
+  <!-- GAP-11：后台任务面板（from-doc 等异步 job 的进度/取消/重试/完成通知） -->
+  <div id="taskPanel" class="task-panel hidden">
+    <div class="task-head">
+      <span id="taskPanelTitle" class="task-title">后台任务</span>
+      <span class="task-head-actions">
+        <button type="button" class="task-btn" title="清除已完成/失败/取消的任务" onclick="clearFinishedTasks()">清除</button>
+        <button type="button" class="task-btn" title="收起面板" onclick="toggleTaskPanel()">—</button>
+      </span>
+    </div>
+    <div id="taskPanelBody" class="task-body"></div>
+  </div>
+  <script src="app.js?v=20261126a"></script>
+</body>
+</html>

@@ -28,11 +28,15 @@ MCP 接入层修复（2026-10-28，docs/平台修改建议-MCP接入层修复.md
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
+import os
 import re
 import secrets
 import time
+import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from collections import deque
 from typing import Any
@@ -43,6 +47,7 @@ from config import get_settings
 from core.storage import JsonStore
 from core.trace import (  # V2-22 过程链 trace（M4-J）
     make_instance_get_steps,
+    make_instance_upsert_steps,
     make_capability_steps,
     make_action_steps,
     record_trace,
@@ -61,6 +66,7 @@ MCP_MAX_SESSIONS = 100              # 单项目 Streamable 并发会话上限
 MAX_SSE_SESSIONS = 200              # SSE 兼容路径全局会话引用上限（超了丢最旧引用）
 INSTANCE_DEFAULT_LIMIT = 50         # instance_get 默认条数（P1-4）
 INSTANCE_MAX_LIMIT = 200            # instance_get 单页上限（P1-4）
+INSTANCE_UPSERT_MAX_ITEMS = 500     # instance_upsert 单批行数上限（防超大请求/上下文）
 
 # ---- 错误码（P1-5）：工具错误文本统一 "CODE: message" ----
 ERR_NOT_FOUND = "NOT_FOUND"
@@ -72,8 +78,215 @@ ERR_TOO_LARGE = "TOO_LARGE"
 ERR_TERM_NOT_FOUND = "TERM_NOT_FOUND"            # term_lookup：数据字典无匹配词条（不猜测）
 ERR_FEDERATED_FAILED = "FEDERATED_QUERY_FAILED"  # term_lookup：全部覆盖系统查询失败
 ERR_CAPABILITY_FAILED = "CAPABILITY_FAILED"      # capability_call：能力执行/定义业务失败
+ERR_NO_STABLE_KEY = "NO_STABLE_KEY"              # instance_upsert：对象无业务主键（stable_key），无法按键定位
 
 SESSION_ID_HEADER = "mcp-session-id"
+
+# ---- P1 MCP 服务账号（2026-11-26，docs/多租户权限修复方案.md §P1） ----
+# 写侧工具（有副作用）：仅 role=execute 服务账号可调用；role=read 只暴露查询类。
+WRITE_TOOLS = {"action_invoke", "capability_call", "instance_upsert"}
+SERVICE_ACCOUNT_ROLES = ("read", "execute")
+# 服务账号存储名（JsonStore，按 project 分区）
+SERVICE_ACCOUNT_STORE = "mcp_service_accounts"
+# legacy 静态 token 迁移窗口截止（默认 2027-01-25，env ONTOLOGY_MCP_LEGACY_TOKEN_CUTOFF 可覆盖，YYYY-MM-DD）
+DEFAULT_LEGACY_TOKEN_CUTOFF = "2027-01-25"
+
+
+def sha256_hex(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _parse_iso(ts) -> datetime | None:
+    """宽松解析 ISO 时间（容忍 Z 后缀 / 无时区→按 UTC）。失败返回 None。"""
+    if not ts:
+        return None
+    try:
+        s = str(ts).strip().replace("Z", "+00:00")
+        dt = datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def legacy_token_cutoff() -> datetime:
+    """legacy 静态 token 迁移窗口截止时间（UTC）。过期后 legacy 一律 401。"""
+    raw = (os.environ.get("ONTOLOGY_MCP_LEGACY_TOKEN_CUTOFF")
+           or DEFAULT_LEGACY_TOKEN_CUTOFF).strip()
+    dt = _parse_iso(raw)
+    if dt is None:
+        dt = _parse_iso(DEFAULT_LEGACY_TOKEN_CUTOFF)
+    return dt or datetime(2027, 1, 25, tzinfo=timezone.utc)
+
+
+def is_expired(ts) -> bool:
+    dt = _parse_iso(ts)
+    return dt is not None and dt < datetime.now(timezone.utc)
+
+
+def generate_service_token() -> str:
+    """服务账号 token 明文（仅创建/换发时返回一次，存储只留 sha256）。"""
+    return "mcp_sa_" + secrets.token_urlsafe(32)
+
+
+# 带 ontology_id 参数的工具（scopes 过滤时参数必须落在允许集内）
+ONTOLOGY_ID_TOOLS = {"ontology_query", "inference_trace", "instance_get", "quality_health", "instance_upsert"}
+# 双本体对工具（ontology_a/ontology_b 各自须落在 scopes 内；scopes 下禁止空参枚举）
+CANDIDATE_PAIR_TOOLS = {"alignment_candidates"}
+
+
+def _filter_tools_in_jsonrpc(data, allowed: set) -> bool:
+    """就地过滤 JSON-RPC 响应（单对象或 batch 数组）中 result.tools 至 allowed 集内。"""
+    changed = False
+
+    def _filter_result(res):
+        nonlocal changed
+        if isinstance(res, dict) and isinstance(res.get("tools"), list):
+            kept = [t for t in res["tools"] if isinstance(t, dict) and t.get("name") in allowed]
+            if kept != res["tools"]:
+                changed = True
+            res["tools"] = kept
+
+    if isinstance(data, dict) and "result" in data:
+        _filter_result(data["result"])
+    elif isinstance(data, list):
+        for d in data:
+            if isinstance(d, dict) and "result" in d:
+                _filter_result(d["result"])
+    return changed
+
+
+def _replay_receive(body: bytes, original_receive):
+    """构造可重放的 ASGI receive：首次调用回放已缓冲的请求体，之后**委托原始 receive**。
+
+    body 之后的委托保持真实 ASGI 契约：阻塞直到客户端真正断开才回 http.disconnect。
+    （若此处直接伪造 http.disconnect，SDK 会认为客户端已断开，SSE 响应流被提前终止→空 body。）
+    """
+    sent = False
+
+    async def receive():
+        nonlocal sent
+        if not sent:
+            sent = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        return await original_receive()
+
+    return receive
+
+
+async def _send_json_rpc_response(send, payload) -> None:
+    """以 application/json 发送 JSON-RPC 响应（单对象或 batch 数组）。"""
+    body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    await send({"type": "http.response.start", "status": 200,
+                "headers": [(b"content-type", b"application/json"),
+                            (b"content-length", str(len(body)).encode())]})
+    await send({"type": "http.response.body", "body": body, "more_body": False})
+
+
+class _ScopedSend:
+    """P1：服务账号 send 包装——tools/list 响应过滤到 allowed 工具集。
+
+    - application/json：有限响应整体缓冲后重写；超 2MB 或解析失败放行（fail-open，
+      发布态/项目级校验在工具层兜底）；
+    - text/event-stream：Streamable 长连接流不能缓冲到流尾（会卡死），改为按完整
+      SSE 事件（\\n\\n 收尾）逐个处理：仅首个携带 result.tools 的响应被过滤，
+      之后原样透传（含服务端后续推送的 notification）。
+    """
+
+    _MAX_BUFFER = 2_000_000
+
+    def __init__(self, send, allowed: set):
+        self._send = send
+        self._allowed = allowed
+        self._buffer = b""
+        self._content_type = ""
+        self._sse_filtered = False
+        self._disabled = False  # 超大 body 放行后关闭重写
+
+    async def __call__(self, message):
+        mtype = message.get("type")
+        if mtype == "http.response.start":
+            headers = {k.decode("latin-1").lower(): v.decode("latin-1")
+                       for k, v in message.get("headers", [])}
+            self._content_type = headers.get("content-type", "")
+            await self._send(message)
+            return
+        if mtype != "http.response.body" or self._disabled:
+            await self._send(message)
+            return
+        chunk = message.get("body", b"")
+        more = message.get("more_body", False)
+        if self._content_type.startswith("application/json"):
+            self._buffer += chunk
+            if len(self._buffer) > self._MAX_BUFFER:
+                # 超缓冲上限：原样放行并关闭重写
+                await self._send({"type": "http.response.body", "body": self._buffer,
+                                  "more_body": True})
+                self._buffer = b""
+                self._disabled = True
+                if not more:
+                    await self._send({"type": "http.response.body", "body": b"", "more_body": False})
+                return
+            if more:
+                return
+            body = self._rewrite_json(self._buffer)
+            self._buffer = b""
+            await self._send({"type": "http.response.body", "body": body, "more_body": False})
+            return
+        # SSE / 其它：事件级流式过滤。
+        # 注意：SDK（sse-starlette）事件以 CRLF（\r\n\r\n）收尾，须双分隔符识别，
+        # 否则 find(b"\n\n") 恒 -1 → 过滤静默失效（tools/list 越权泄露）。
+        self._buffer += chunk
+        out = b""
+        while True:
+            idx_lf = self._buffer.find(b"\n\n")
+            idx_crlf = self._buffer.find(b"\r\n\r\n")
+            cands = [i for i in (idx_lf, idx_crlf) if i >= 0]
+            if not cands:
+                break
+            idx = min(cands)
+            sep_len = 4 if self._buffer[idx:idx + 2] == b"\r\n" else 2
+            event, self._buffer = self._buffer[:idx + sep_len], self._buffer[idx + sep_len:]
+            out += self._filter_sse_event(event)
+        if out:
+            await self._send({"type": "http.response.body", "body": out, "more_body": True})
+        if not more:
+            if self._buffer:
+                await self._send({"type": "http.response.body", "body": self._buffer,
+                                  "more_body": False})
+                self._buffer = b""
+            else:
+                await self._send({"type": "http.response.body", "body": b"", "more_body": False})
+
+    def _rewrite_json(self, body: bytes) -> bytes:
+        try:
+            data = json.loads(body)
+        except Exception:  # noqa: BLE001
+            return body
+        if _filter_tools_in_jsonrpc(data, self._allowed):
+            return json.dumps(data, ensure_ascii=False).encode("utf-8")
+        return body
+
+    def _filter_sse_event(self, event: bytes) -> bytes:
+        if self._sse_filtered or b"\"tools\"" not in event:
+            return event
+        # 按事件实际行分隔符切分/重组（CRLF 事件不能按 LF 重组，会破坏 SSE 帧结构）
+        sep = b"\r\n" if b"\r\n" in event else b"\n"
+        out_lines = []
+        for ln in event.split(sep):
+            if ln.startswith(b"data:"):
+                try:
+                    data = json.loads(ln[5:].strip())
+                except Exception:  # noqa: BLE001
+                    data = None
+                if data is not None and _filter_tools_in_jsonrpc(data, self._allowed):
+                    out_lines.append(b"data: " + json.dumps(data, ensure_ascii=False).encode())
+                    self._sse_filtered = True
+                    continue
+            out_lines.append(ln)
+        return sep.join(out_lines)
+
 
 # P-02 借鉴补丁：对外工具契约元数据（外部 Agent 可静态判断读写/副作用）
 TOOLS_CONTRACT = {
@@ -93,6 +306,17 @@ TOOLS_CONTRACT = {
         "postconditions": ["返回实例及其溯源标记（含外部MCP来源着色）",
                            "V2-22 include_trace=true 时返回 process_trace（统一过程链，steps），过程链恒落库（append-only）"],
         "side_effect": False,
+    },
+    "instance_upsert": {
+        "reads": ["实例ABox", "本体TBox（stable_key/属性定义/校验）"],
+        "writes": ["实例ABox（按 stable_key 合并更新或新增）", "实例变更审计", "能力结果 stale 标记"],
+        "preconditions": ["本体已发布", "对象已定义 stable_key（业务主键）", "items 非空且 ≤500 条",
+                          "仅适用于上传型实例（源连接型实例被跳过）"],
+        "postconditions": ["逐行 op=update/create/skipped 摘要＋变更字段（不返回全量实例，防上下文溢出）",
+                           "dry_run=true 仅试算不落库",
+                           "写入后命中的能力结果标记 stale（可用 capability_call 重算）",
+                           "V2-22 include_trace=true 时返回 process_trace（统一过程链），过程链恒落库（append-only）"],
+        "side_effect": True,
     },
     "action_invoke": {
         "reads": ["Action定义", "目标外部系统"], "writes": ["外部系统", "本地执行日志"],
@@ -231,7 +455,7 @@ class _McpEndpoint:
     def _apply_tool_config(self) -> None:
         """M4-K（P1）：按项目工具暴露开关过滤注册的工具。
 
-        注册全部 13 个工具后，对停用的工具执行 self.mcp.remove_tool(name)——
+        注册全部 14 个工具后，对停用的工具执行 self.mcp.remove_tool(name)——
         SDK 会从 tools/list 移除、tools/call 对停用工具返回 "tool not found"
         （标准 MCP 语义，等价于该工具未注册）。仅影响本项目 /mcp/{pid} 端点，
         不影响 TOOLS_CONTRACT 静态契约与其他项目。
@@ -437,15 +661,25 @@ class McpServer:
         return {"revoked": deleted}
 
     def token_status(self, project_id: str) -> dict:
-        rec = self._token_record(project_id)
-        return {"configured": bool(rec), "token": rec.get("token") if rec else None,
-                "created_at": rec.get("created_at") if rec else None}
+        """P0-1（2026-11-26 安全修复）：查询端只返回**脱敏 token**（前 8 位 + 掩码）。
 
-    def _token_ok(self, project_id: str, headers: dict[str, str], query_string: bytes) -> bool:
+        完整 token 仅在 POST /api/mcp/server/token 生成/轮换响应中一次性返回（调用方须当场
+        保存）；GET 查询不再泄露全值——此前任何持有 API 凭据者可经 GET /api/mcp/server/token
+        直接复制项目 MCP 接入 token 的完整值。
+        """
         rec = self._token_record(project_id)
         if not rec:
-            return False
-        expected = rec.get("token", "")
+            return {"configured": False, "token": None, "token_prefix": None,
+                    "created_at": None,
+                    "note": "未生成 token。POST /api/mcp/server/token 生成（完整值仅当时返回一次）。"}
+        t = rec.get("token", "")
+        return {"configured": True,
+                "token": (t[:8] + "••••••••"),
+                "token_prefix": t[:8],
+                "created_at": rec.get("created_at"),
+                "note": "token 已脱敏（仅显示前 8 位）。完整值只在生成/轮换时返回一次；遗失请轮换。"}
+
+    def _extract_token(self, headers: dict[str, str], query_string: bytes) -> str | None:
         candidate = None
         auth = headers.get("authorization", "")
         if auth.lower().startswith("bearer "):
@@ -454,7 +688,329 @@ class McpServer:
             q = parse_qs(query_string.decode("utf-8", "replace"))
             if q.get("token"):
                 candidate = q["token"][0]
-        return bool(candidate) and secrets.compare_digest(candidate, expected)
+        return candidate or None
+
+    def _service_account_store(self, project_id: str) -> JsonStore:
+        return JsonStore(SERVICE_ACCOUNT_STORE, project_id=project_id)
+
+    def list_service_accounts(self, project_id: str) -> list[dict]:
+        """服务账号列表（脱敏：只含 token 数量/前缀元信息，无任何 token 值）。"""
+        out = []
+        for acct in self._service_account_store(project_id).all():
+            toks = acct.get("tokens") or []
+            out.append({
+                "id": acct.get("id"), "name": acct.get("name"),
+                "role": acct.get("role"), "scopes": acct.get("scopes") or [],
+                "disabled": bool(acct.get("disabled")),
+                "expires_at": acct.get("expires_at"),
+                "created_by": acct.get("created_by"), "created_at": acct.get("created_at"),
+                "token_count": len(toks),
+                "token_prefixes": [
+                    {"id": t.get("id"), "revoked": bool(t.get("revoked")),
+                     "created_at": t.get("created_at")} for t in toks
+                ],
+            })
+        return out
+
+    @staticmethod
+    def _account_usable(acct: dict, tok: dict) -> bool:
+        """账号级 + token 级有效期校验（过期/吊销/禁用均不可用）。"""
+        if acct.get("disabled"):
+            return False
+        if is_expired(acct.get("expires_at")):
+            return False
+        if tok.get("revoked"):
+            return False
+        if is_expired(tok.get("expires_at")):
+            return False
+        return True
+
+    def _find_service_account(self, project_id: str, token: str) -> tuple[dict, dict] | None:
+        """按 token_hash 匹配服务账号（compare_digest 恒时比较）。返回 (账号, token 记录)。"""
+        digest = sha256_hex(token)
+        for acct in self._service_account_store(project_id).all():
+            for tok in acct.get("tokens") or []:
+                stored = (tok.get("token_hash") or "").removeprefix("sha256:").lower()
+                if stored and secrets.compare_digest(stored, digest):
+                    return acct, tok
+        return None
+
+    def _token_identity(self, project_id: str, headers: dict[str, str],
+                        query_string: bytes) -> tuple[str, dict | None] | None:
+        """P1（2026-11-26）MCP 调用方身份判定：
+
+        1) 服务账号（token_hash 匹配，恒时比较）→ ("service", account)；
+        2) legacy 静态 token（兼容迁移期，env ONTOLOGY_MCP_LEGACY_TOKEN_CUTOFF 截止，
+           默认 2027-01-25）→ 每次使用审计 mcp_legacy_token_used；过期 401；
+        3) 其余 → None（401）。
+        """
+        token = self._extract_token(headers, query_string)
+        if not token:
+            return None
+        hit = self._find_service_account(project_id, token)
+        if hit is not None:
+            acct, tok = hit
+            if not self._account_usable(acct, tok):
+                return None
+            return ("service", acct)
+        rec = self._token_record(project_id)
+        expected = (rec or {}).get("token", "")
+        if expected and secrets.compare_digest(expected.encode("utf-8"), token.encode("utf-8")):
+            try:
+                import auth as auth_svc
+                auth_svc.audit("mcp_legacy_token_used", "mcp:legacy",
+                               f"project={project_id}",
+                               {"expired": time.time() > legacy_token_cutoff().timestamp()})
+            except Exception:  # noqa: BLE001
+                logger.exception("mcp legacy token audit failed project_id=%s", project_id)
+            if time.time() > legacy_token_cutoff().timestamp():
+                return None
+            return ("legacy", None)
+        return None
+
+    def _token_ok(self, project_id: str, headers: dict[str, str], query_string: bytes) -> bool:
+        """兼容包装：401 判定口径与 P1 身份链一致（含 legacy 迁移窗口）。"""
+        return self._token_identity(project_id, headers, query_string) is not None
+
+    # ---------- P1 服务账号：工具授权与拦截（docs/多租户权限修复方案.md §P1） ----------
+
+    def _scope_set(self, acct: dict) -> set[str]:
+        return {str(s).strip() for s in (acct.get("scopes") or []) if str(s).strip()}
+
+    def _allowed_tools(self, project_id: str, acct: dict | None) -> set[str]:
+        """服务账号可调用工具集 = role 基础集 ∩ 项目启用工具。
+
+        - role=read → 启用工具去掉 WRITE_TOOLS（仅查询类）；
+        - role=execute → 全部启用工具（含写类，每次 tools/call 强制审计）；
+        - acct is None（legacy 静态 token）→ 全部启用工具（迁移窗口内行为不变）。
+        """
+        base = set(TOOLS_CONTRACT.keys()) - self._disabled_tools(project_id)
+        if acct is None or acct.get("role") == "execute":
+            return base
+        return base - WRITE_TOOLS
+
+    def _call_denied(self, project_id: str, acct: dict, tool: str, args: dict,
+                     allowed: set[str]) -> str | None:
+        """P1：tools/call 授权判定。返回拒绝理由（None=放行）。
+
+        - 工具不在账号允许集：role=read 调写类工具给针对性文案，其余（如项目开关停用）
+          统一"不可用"（D3：不泄露具体原因）；
+        - scopes 非空时进一步收窄：ONTOLOGY_ID_TOOLS 的 ontology_id 解析后须落在
+          scope 内（空参枚举已发布本体禁止，避免泄露 scope 外本体存在性）；
+          CANDIDATE_PAIR_TOOLS 的 ontology_a/b 各自须落在 scope 内（空参全量扫描禁止）。
+        """
+        if tool not in allowed:
+            if tool in WRITE_TOOLS and (acct.get("role") or "read") != "execute":
+                return (f"服务账号 role={acct.get('role')} 无写类工具（{tool}）权限，"
+                        "写类工具仅 role=execute 的服务账号可用。")
+            return f"工具 {tool} 对该服务账号不可用。"
+        scopes = self._scope_set(acct)
+        if not scopes:
+            return None
+        args = args or {}
+        if tool in ONTOLOGY_ID_TOOLS:
+            raw = str(args.get("ontology_id") or "").strip()
+            if not raw:
+                return "该服务账号受 scope 限制，请指定 scope 内的 ontology_id（禁止空参枚举已发布本体）。"
+            try:
+                oid = _resolve_ontology_id(self, project_id, raw)
+            except Exception:  # noqa: BLE001——本体不存在由工具层回 NOT_FOUND，此处只判授权
+                oid = None
+            if oid not in scopes:
+                return f"本体 {raw} 不在该服务账号的 scope 内。"
+        elif tool in CANDIDATE_PAIR_TOOLS:
+            a, b = str(args.get("ontology_a") or "").strip(), str(args.get("ontology_b") or "").strip()
+            if not (a and b):
+                return "该服务账号受 scope 限制，请指定 scope 内的本体对 ontology_a/ontology_b（禁止空参全量扫描）。"
+            try:
+                oa, ob = _resolve_ontology_id(self, project_id, a), _resolve_ontology_id(self, project_id, b)
+            except Exception:  # noqa: BLE001
+                oa = ob = None
+            if oa not in scopes or ob not in scopes:
+                return "指定的本体对未全部落在该服务账号的 scope 内。"
+        return None
+
+    def _audit_mcp_call(self, acct: dict, project_id: str, tool: str, args: dict) -> None:
+        """P1-4：tools/call 审计 actor = mcp:<name>（每次 AI 调用可追溯到具体服务账号）。"""
+        try:
+            import auth as auth_svc
+            name = acct.get("name") or acct.get("id") or "unknown"
+            args = args or {}
+            auth_svc.audit("mcp_tool_call", f"mcp:{name}", f"project={project_id}",
+                           {"tool": tool,
+                            "ontology_id": args.get("ontology_id"),
+                            "action_id": args.get("action_id"),
+                            "capability": args.get("capability")})
+        except Exception:  # noqa: BLE001——审计失败不阻断调用
+            logger.exception("mcp_tool_call 审计失败 project_id=%s tool=%s", project_id, tool)
+
+    async def _read_request_body(self, receive) -> bytes:
+        """完整缓冲 HTTP 请求体（manager 侧改经 _replay_receive 重放，原 receive 只能消费一次）。"""
+        chunks: list[bytes] = []
+        while True:
+            msg = await receive()
+            mtype = msg.get("type")
+            if mtype == "http.request":
+                chunks.append(msg.get("body", b""))
+                if not msg.get("more_body", False):
+                    break
+            elif mtype == "http.disconnect":
+                break
+        return b"".join(chunks)
+
+    async def _intercept_service_account(self, project_id: str, acct: dict, scope, receive, send):
+        """P1：服务账号 Streamable 请求拦截。返回 (receive, handled, out_send)。
+
+        - POST：先整体缓冲 body——tools/call 违反 role/scopes → 直接回 JSON-RPC 错误
+          （-32003 PERMISSION_DENIED）且 handled=True；batch 含任一禁调项整批拒绝；
+          放行的 tools/call 逐条审计 actor=mcp:<name>；随后 body 经重放 receive 交给
+          manager（原 receive 已被消费）。
+        - GET/DELETE：无 body，原样透传 receive。
+        - out_send 恒为 _ScopedSend：tools/list 响应收窄到允许集（防枚举绕过授权）。
+        """
+        allowed = self._allowed_tools(project_id, acct)
+        out_send = _ScopedSend(send, allowed)
+        if scope.get("method") != "POST":
+            return receive, False, out_send
+        body = await self._read_request_body(receive)
+        if body.strip():
+            try:
+                data = json.loads(body)
+            except Exception:  # noqa: BLE001——非法 JSON 由 manager 回标准 JSON-RPC parse error
+                data = None
+            calls: list[dict] = []
+            if isinstance(data, dict) and data.get("method") == "tools/call":
+                calls = [data]
+            elif isinstance(data, list):
+                calls = [d for d in data if isinstance(d, dict) and d.get("method") == "tools/call"]
+            for call in calls:
+                params = call.get("params") or {}
+                tool = str(params.get("name") or "")
+                args = params.get("arguments") or {}
+                reason = self._call_denied(project_id, acct, tool, args, allowed)
+                if reason:
+                    err = {"id": call.get("id"), "error": {"code": -32003,
+                                                            "message": f"PERMISSION_DENIED: {reason}"}}
+                    payload = err if isinstance(data, dict) else [err]
+                    await _send_json_rpc_response(out_send, payload)
+                    return _replay_receive(b"", receive), True, out_send
+                self._audit_mcp_call(acct, project_id, tool, args)
+        return _replay_receive(body, receive), False, out_send
+
+    # ---------- P1 服务账号管理（§P1 接口，供 /api/mcp/service-accounts 路由调用） ----------
+
+    def create_service_account(self, project_id: str, *, name: str, role: str,
+                               scopes: list[str] | None = None,
+                               expires_at: str | None = None,
+                               created_by: str = "-") -> tuple[dict, str]:
+        """创建服务账号 + 首枚 token。返回 (账号记录, 明文 token)——明文只在响应出现一次。"""
+        if role not in SERVICE_ACCOUNT_ROLES:
+            raise ValueError(f"role 必须是 {list(SERVICE_ACCOUNT_ROLES)} 之一")
+        if not (name or "").strip():
+            raise ValueError("name 不能为空")
+        now = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+        plain = generate_service_token()
+        acct = {
+            "id": uuid.uuid4().hex,
+            "name": name.strip(),
+            "role": role,
+            "scopes": [str(s).strip() for s in (scopes or []) if str(s).strip()],
+            "expires_at": expires_at,
+            "created_by": created_by,
+            "created_at": now,
+            "disabled": False,
+            "tokens": [{
+                "id": uuid.uuid4().hex,
+                "token_hash": "sha256:" + sha256_hex(plain),
+                "created_at": now,
+                "expires_at": None,
+                "revoked": False,
+            }],
+        }
+        self._service_account_store(project_id).insert(acct)
+        logger.info("create MCP service account project_id=%s id=%s name=%s role=%s scopes=%d actor=%s",
+                    project_id, acct["id"], acct["name"], role, len(acct["scopes"]), created_by)
+        return acct, plain
+
+    def get_service_account(self, project_id: str, account_id: str) -> dict | None:
+        return self._service_account_store(project_id).get(account_id)
+
+    def patch_service_account(self, project_id: str, account_id: str, *, role: str | None = None,
+                              scopes: list[str] | None = None,
+                              disabled: bool | None = None,
+                              expires_at: str | None = ...) -> dict | None:
+        """改 role / scopes / disabled / expires_at（传了才改；expires_at 传空串=清除过期时间）。
+        返回更新后的账号；不存在返回 None。"""
+        store = self._service_account_store(project_id)
+        acct = store.get(account_id)
+        if not acct:
+            return None
+        patch: dict[str, Any] = {}
+        if role is not None:
+            if role not in SERVICE_ACCOUNT_ROLES:
+                raise ValueError(f"role 必须是 {list(SERVICE_ACCOUNT_ROLES)} 之一")
+            patch["role"] = role
+        if scopes is not None:
+            patch["scopes"] = [str(s).strip() for s in scopes if str(s).strip()]
+        if disabled is not None:
+            patch["disabled"] = bool(disabled)
+        if expires_at is not ...:
+            # 显式传入（含 None/空串）= 清除；不传（... 哨兵）= 保持不变
+            patch["expires_at"] = (expires_at.strip()
+                                   if isinstance(expires_at, str) and expires_at.strip() else None)
+        if patch:
+            acct = store.update(account_id, patch)
+        return acct
+
+    def delete_service_account(self, project_id: str, account_id: str) -> bool:
+        """删除账号（其全部 token 立即失效）。"""
+        deleted = self._service_account_store(project_id).delete(account_id)
+        if deleted:
+            logger.info("delete MCP service account project_id=%s id=%s", project_id, account_id)
+        return deleted
+
+    def add_account_token(self, project_id: str, account_id: str,
+                          expires_at: str | None = None) -> tuple[dict, str] | None:
+        """新增（轮换）一枚 token，旧 token 不自动失效（单独吊销走 DELETE /tokens/{tid}）。
+        返回 (token 记录, 明文)；账号不存在返回 None。"""
+        store = self._service_account_store(project_id)
+        acct = store.get(account_id)
+        if not acct:
+            return None
+        plain = generate_service_token()
+        tok = {"id": uuid.uuid4().hex, "token_hash": "sha256:" + sha256_hex(plain),
+               "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+               "expires_at": expires_at, "revoked": False}
+        tokens = list(acct.get("tokens") or [])
+        tokens.append(tok)
+        store.update(account_id, {"tokens": tokens})
+        logger.info("add MCP service account token project_id=%s account_id=%s token_id=%s",
+                    project_id, account_id, tok["id"])
+        return tok, plain
+
+    def revoke_account_token(self, project_id: str, account_id: str, token_id: str) -> bool:
+        store = self._service_account_store(project_id)
+        acct = store.get(account_id)
+        if not acct:
+            return False
+        tokens = acct.get("tokens") or []
+        changed = False
+        for t in tokens:
+            if t.get("id") == token_id and not t.get("revoked"):
+                t["revoked"] = True
+                t["revoked_at"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
+                changed = True
+        if changed:
+            store.update(account_id, {"tokens": tokens})
+            logger.info("revoke MCP service account token project_id=%s account_id=%s token_id=%s",
+                        project_id, account_id, token_id)
+        return changed
+
+    def _service_transport_denied(self) -> JSONResponse:
+        return JSONResponse({"error": "UNSUPPORTED_TRANSPORT",
+                             "detail": "服务账号仅支持 Streamable HTTP 传输（POST/GET /mcp/{project_id}），"
+                                       "SSE 兼容传输只开放给 legacy 静态 token（迁移窗口内）"},
+                            status_code=403)
 
     # ---------- 端点生命周期（P0-1/P0-2） ----------
 
@@ -531,9 +1087,18 @@ class McpServer:
         await self._run_sse(project_id, scope, receive, send)
 
     async def _run_sse(self, project_id: str, scope, receive, send) -> None:
-        """P0-2：不再"连接即注册"——未发布 404 NOT_PUBLISHED，未鉴权 401 UNAUTHORIZED。"""
-        if not self._token_ok(project_id, _scope_headers(scope), scope.get("query_string", b"")):
+        """P0-2：不再"连接即注册"——未发布 404 NOT_PUBLISHED，未鉴权 401 UNAUTHORIZED。
+
+        P1：SSE 兼容传输不对服务账号开放（403 指向 Streamable 路径）——服务账号的
+        role/scopes 过滤依赖 Streamable 拦截层，SSE 长流缓冲到流尾会卡死，不为它开特例。
+        """
+        identity = self._token_identity(project_id, _scope_headers(scope), scope.get("query_string", b""))
+        if identity is None:
             await self._unauthorized()(scope, receive, send)
+            return
+        if identity[0] == "service":
+            await _asgi_json(scope, send, 403, {"error": "UNSUPPORTED_TRANSPORT",
+                                                "detail": "服务账号仅支持 Streamable HTTP 传输（POST/GET /mcp/{project_id}）"})
             return
         if project_id not in self._published_ontologies:
             await self._not_published()(scope, receive, send)
@@ -556,8 +1121,11 @@ class McpServer:
         """SSE 兼容路径：POST /mcp/{project_id}/messages/（P0-2 同样先鉴权+发布校验）。"""
         project_id = request.path_params["project_id"]
         headers = {k.lower(): v for k, v in request.headers.items()}
-        if not self._token_ok(project_id, headers, request.url.query.encode()):
+        identity = self._token_identity(project_id, headers, request.url.query.encode())
+        if identity is None:
             return self._unauthorized()
+        if identity[0] == "service":  # P1：SSE 兼容传输仅开放给 legacy 静态 token
+            return self._service_transport_denied()
         if project_id not in self._published_ontologies:
             return self._not_published()
         self._ensure_endpoint(project_id)
@@ -584,9 +1152,14 @@ class McpServer:
         本方法由最外层 McpStreamableMiddleware 直通调用，响应仅一份。
         """
         query = scope.get("query_string", b"")
-        if not self._token_ok(project_id, _scope_headers(scope), query):
+        identity = self._token_identity(project_id, _scope_headers(scope), query)
+        if identity is None:
             await _asgi_json(scope, send, 401, {"error": ERR_UNAUTHORIZED,
                                                 "detail": "缺少或无效的 MCP 接入 token"})
+            return
+        if identity[0] == "service":  # P1：SSE 兼容传输仅开放给 legacy 静态 token
+            await _asgi_json(scope, send, 403, {"error": "UNSUPPORTED_TRANSPORT",
+                                                "detail": "服务账号仅支持 Streamable HTTP 传输（POST/GET /mcp/{project_id}）"})
             return
         if project_id not in self._published_ontologies:
             await _asgi_json(scope, send, 404, {"error": ERR_NOT_PUBLISHED,
@@ -606,14 +1179,18 @@ class McpServer:
             logger.exception("SSE messages 端点处理失败 project_id=%s", project_id)
 
     async def handle_streamable_request(self, project_id: str, scope, receive, send) -> None:
-        """Streamable HTTP 分发（P0-1）：POST/DELETE /mcp/{pid}、GET /mcp/{pid}（带 session 头）。
+        """Streamable HTTP 分发（P0-1 + P1 服务账号）：POST/DELETE /mcp/{pid}、GET /mcp/{pid}（带 session 头）。
 
         原始 ASGI 直通 manager（保留 send 可调用对象，FastAPI 函数路由拿不到）。
+        P1：服务账号请求先经 _intercept_service_account（role/scopes 拦截 + tools/call 审计
+        actor=mcp:<name> + tools/list 响应经 _ScopedSend 收窄）；legacy 静态 token 直通。
         """
-        if not self._token_ok(project_id, _scope_headers(scope), scope.get("query_string", b"")):
+        identity = self._token_identity(project_id, _scope_headers(scope), scope.get("query_string", b""))
+        if identity is None:
             await _asgi_json(scope, send, 401, {"error": ERR_UNAUTHORIZED,
                                                 "detail": "缺少或无效的 MCP 接入 token"})
             return
+        kind, acct = identity
         if project_id not in self._published_ontologies:
             await _asgi_json(scope, send, 404, {"error": ERR_NOT_PUBLISHED,
                                                 "detail": "项目未发布。请先在 MCP 接入页发布本体"})
@@ -630,8 +1207,15 @@ class McpServer:
             if not ep.started:
                 await _asgi_json(scope, send, 503, {"error": "MCP 端点启动中，请稍后重试"})
                 return
+        if kind == "service":
+            receive, handled, out_send = await self._intercept_service_account(
+                project_id, acct, scope, receive, send)
+            if handled:
+                return
+        else:
+            out_send = send
         try:
-            await ep.manager.handle_request(scope, receive, send)
+            await ep.manager.handle_request(scope, receive, out_send)
         except Exception as e:  # noqa: BLE001
             logger.exception("streamable request 处理失败 project_id=%s path=%s", project_id, scope.get("path"))
             if scope.get("type") == "http":
@@ -740,7 +1324,7 @@ class McpServer:
     def tools(self) -> list[dict[str, Any]]:
         """M4-K（P0）：对外工具目录（完整契约，含前置/后置条件与读写边界）。
 
-        供前端「工具目录」展示有副作用工具警示；返回全部 13 个已注册工具及其
+        供前端「工具目录」展示有副作用工具警示；返回全部 14 个已注册工具及其
         reads/writes/preconditions/postconditions/side_effect 元数据（契约静态，不受
         按项目工具暴露开关影响——开关只影响实际 tools/list 与 tools/call）。
         """
@@ -763,6 +1347,7 @@ class McpServer:
             "ontology_query": {"method": "tools/call", "params": {"name": "ontology_query", "arguments": {"ontology_id": "<ontology_id>"}}},
             "inference_trace": {"method": "tools/call", "params": {"name": "inference_trace", "arguments": {"ontology_id": "<ontology_id>"}}},
             "instance_get": {"method": "tools/call", "params": {"name": "instance_get", "arguments": {"ontology_id": "<ontology_id>", "object_type": "Activity"}}},
+            "instance_upsert": {"method": "tools/call", "params": {"name": "instance_upsert", "arguments": {"ontology_id": "<ontology_id>", "object_type": "travel_cost_baseline", "items": [{"code": "美国", "flight": 10000, "hotel": 1890, "meal": 385, "misc": 315}], "dry_run": True}}},
             "action_invoke": {"method": "tools/call", "params": {"name": "action_invoke", "arguments": {"action_id": "<action_id>", "confirmation_token": "<token>"}}},
             "term_lookup": {"method": "tools/call", "params": {"name": "term_lookup", "arguments": {"term": "客户", "value": "C0001", "dry_run": True}}},
             "capability_call": {"method": "tools/call", "params": {"name": "capability_call", "arguments": {"capability": "cap_onsite_rate_d3", "instance_id": "<record_id>", "dry_run": True}}},
@@ -903,12 +1488,15 @@ def _register_tools(owner: "McpServer", project_id: str, m) -> None:
 
     @m.tool()
     def instance_get(ontology_id: str, object_type: str = "", instance_id: str = "",
+                     key_value: str = "",
                      limit: int = 50, offset: int = 0, fields: str | list[str] = "",
                      include_trace: bool = False) -> str:
         """查询已落库实例（ABox）。ontology_id 接受本体名称或 32 位 ID。
         limit 默认 50/上限 200，offset 翻页，fields 为逗号分隔字符串或数组的属性名，做投影
         （如 "attr_name,attr_age"）。
 
+        key_value：按对象业务主键（stable_key）值精确过滤（如差旅基线的 "美国"/"TC-1000"），
+        用于按业务键定位单条/少量实例——避免为找一条记录而全量翻页。可与 object_type 组合。
         返回 total/has_more；结果被截断时会提示用 object_type 过滤或 offset 取余下数据。
         include_trace=true 时响应附加 data.trace（统一过程链，V2-22）；过程链恒落库（append-only）。
         """
@@ -924,6 +1512,10 @@ def _register_tools(owner: "McpServer", project_id: str, m) -> None:
             records = [r for r in records
                        if instance_id in (((r or {}).get("instance") or {}).get("id"),
                                            ((r or {}).get("instance") or {}).get("node_id"))]
+        if key_value:
+            # 按业务主键值定位（stable_key_value 在入库时已归一 str 化存储；str 比较防类型漂移）
+            records = [r for r in records
+                       if str((r or {}).get("stable_key_value")) == str(key_value)]
         total = len(records)
         page = records[off: off + lim]
         # V2-02（M4-A①）：源连接型实例内容值按需回源（治理身份——MCP token 为项目级无用户映射；
@@ -957,10 +1549,161 @@ def _register_tools(owner: "McpServer", project_id: str, m) -> None:
         }
         if has_more and not (object_type or instance_id):
             payload["hint"] = (f"共 {total} 条，本次返回 {off + 1}-{off + len(page)} 条。"
-                               "建议加 object_type 缩小范围，或用 offset 取余下数据。")
+                               "建议加 object_type 缩小范围，或用 offset 取余下数据；"
+                               "若只需按业务主键查某条，可用 key_value=<业务键值> 精确定位。")
         # V2-22（M4-J）：过程链恒落库（append-only），仅响应附带受 include_trace 控制。
         trace = make_instance_get_steps(None, payload).to_trace()
         record_trace(project_id, trace, source="mcp:instance_get")
+        if include_trace:
+            payload["process_trace"] = trace
+        return json.dumps(payload, ensure_ascii=False)
+
+    @m.tool()
+    def instance_upsert(ontology_id: str, object_type: str, items: list | str = "",
+                        replace: bool = False, dry_run: bool = False,
+                        reason: str = "", include_trace: bool = False) -> str:
+        """按业务主键（stable_key）批量新增/更新已落库实例（ABox 写回，MCP 通道）。
+        ontology_id 接受本体名称或 32 位 ID；object_type 必填（对象 id 或名称，限定写入对象，
+        避免误改其它对象）。
+
+        items：对象属性对象数组（属性 id → 值，如 {"code":"美国","flight":10000,...}）。
+        按该对象 stable_key 字段的值定位已有实例：命中→合并更新（保留原 record id 与本次未
+        携带字段；replace=true 则整体替换、清空未携带字段），未命中→新增。
+        关键：**无需先 instance_get 全量拉取再逐条改**——直接按业务键 upsert，返回逐行摘要
+        （op=update/create/skipped + 变更字段）与汇总，避免大响应/上下文溢出。
+        典型用法：刷新某基线表（如差旅成本）时，把新值按 stable_key 值（国家/编码）提交即可。
+
+        dry_run=true 仅试算每行将 update/create/skip 及变更字段，不落库。
+        仅适用于上传型实例（源连接型内容值不落本地，命中的联邦实例会被跳过并提示）。
+        写入后按受影响基线把命中的能力结果标记 stale（可用 capability_call 重算）。
+        单批上限 500 条（超限请分批）。
+        include_trace=true 时响应附加 process_trace（统一过程链，V2-22）；过程链恒落库（append-only）。
+        """
+        oid = _resolve_ontology_id(owner, project_id, ontology_id)
+        _require_published(owner, project_id, oid)
+        import content_access as _ca
+        from core.instance_store import get_instance_store
+        from api import router_ingest as _ri
+        from ingestion import validate_instance as _validate
+
+        # items 容错：列表或 JSON 字符串（AI 客户端可能序列化为字符串）
+        arr = items
+        if isinstance(arr, str):
+            arr = json.loads(arr) if arr.strip() else []
+        if not isinstance(arr, list) or not arr:
+            raise _err(ERR_INVALID_ARGUMENT, "items 必须是非空数组（对象属性 id → 值）")
+        if len(arr) > INSTANCE_UPSERT_MAX_ITEMS:
+            raise _err(ERR_TOO_LARGE, f"单批最多 {INSTANCE_UPSERT_MAX_ITEMS} 条，本次 {len(arr)} 条，请分批调用")
+        rows = [dict(r) for r in arr if isinstance(r, dict)]
+        if not rows:
+            raise _err(ERR_INVALID_ARGUMENT, "items 必须是非空对象数组")
+
+        ontology = ontologies.get(oid) or {}
+        # object_type 名称/ id 双通道
+        obj_meta = next((o for o in (ontology.get("objects") or []) if o.get("id") == object_type), None)
+        if not obj_meta:
+            obj_meta = next((o for o in (ontology.get("objects") or []) if o.get("name") == object_type), None)
+        if not obj_meta:
+            avail = "、".join(o.get("id") or "" for o in (ontology.get("objects") or [])[:10])
+            raise _err(ERR_NOT_FOUND, f"本体 {oid} 中不存在对象 {object_type}（候选：{avail}）")
+        object_type = obj_meta["id"]
+
+        key = _ri._stable_key_for(ontology, object_type)
+        if not key:
+            raise _err(ERR_NO_STABLE_KEY,
+                       f"对象 {object_type} 未定义业务主键（stable_key），无法按键 upsert；"
+                       "请先在本体建模中为该对象指定 stable_key，或改用平台前端数据导入。")
+
+        store = get_instance_store(project_id)
+        match_index = _ri._build_stable_key_index(store, oid, object_type, key)
+        existing_rows = [r for r in store.find(object_type=object_type, limit=None)
+                         if r.get("ontology_id") in (None, "", oid)]
+        operator = "mcp"
+        eff_reason = reason or "MCP 批量 upsert（按业务主键）"
+
+        items_out: list[dict] = []
+        changed_ids: list[str] = []
+        for row in rows:
+            kv = row.get(key)
+            if kv is None or str(kv) == "":
+                items_out.append({"op": "skipped", "key_value": None,
+                                  "error": f"缺少业务主键字段 {key}，无法定位/新增"})
+                continue
+            inst_in = {k: v for k, v in row.items() if not (k == "object_type" and v in (None, ""))}
+            matched = match_index.get(_ri._stable_key_tuple(oid, key, kv))
+            if matched is not None:
+                if _ca.is_federated(project_id, matched):
+                    items_out.append({"op": "skipped", "key_value": kv,
+                                      "record_id": matched.get("id"),
+                                      "error": "源连接型实例内容值不在本地存储（V2-02 INV-1），请在源业务系统修改"})
+                    continue
+                before = dict(matched.get("instance") or {})
+                merged = dict(inst_in) if replace else {**before, **inst_in}
+                checked = _validate(ontology, merged, object_type, existing=existing_rows,
+                                    exclude_id=matched.get("id"), strict_fields=replace)
+                if checked["violations"]:
+                    items_out.append({"op": "skipped", "key_value": kv,
+                                      "record_id": matched.get("id"),
+                                      "error": "校验未通过: " + "；".join(v.get("message", "") for v in checked["violations"])})
+                    continue
+                changed_fields = sorted(k for k in set(merged) | set(before) if before.get(k) != merged.get(k))
+                items_out.append({"op": "update", "key_value": kv,
+                                  "record_id": matched.get("id"), "changed_fields": changed_fields})
+                if not dry_run and changed_fields:
+                    store.update(matched.get("id"),
+                                 {"instance": merged, "stable_key": key, "stable_key_value": kv})
+                    _ri._write_change_log(project_id, matched, before, merged, eff_reason,
+                                          operator, "MCP-UPSERT/replace" if replace else "MCP-UPSERT")
+                    changed_ids.append(matched.get("id"))
+            else:
+                checked = _validate(ontology, inst_in, object_type, existing=existing_rows,
+                                    exclude_id=None, strict_fields=replace)
+                if checked["violations"]:
+                    items_out.append({"op": "skipped", "key_value": kv,
+                                      "error": "校验未通过: " + "；".join(v.get("message", "") for v in checked["violations"])})
+                    continue
+                items_out.append({"op": "create", "key_value": kv, "record_id": None,
+                                  "changed_fields": sorted(inst_in)})
+                if not dry_run:
+                    rid = f"{object_type}_{uuid.uuid4().hex}"
+                    store.insert({"id": rid, "project_id": project_id, "ontology_id": oid,
+                                  "object_type": object_type, "instance": dict(inst_in),
+                                  "stable_key": key, "stable_key_value": kv,
+                                  "imported_at": _ri._now()})
+                    match_index[_ri._stable_key_tuple(oid, key, kv)] = {
+                        "id": rid, "ontology_id": oid, "stable_key": key,
+                        "stable_key_value": kv, "instance": inst_in}
+                    existing_rows.append({"id": rid, "ontology_id": oid, "object_type": object_type,
+                                          "instance": inst_in})
+                    _ri._write_change_log(project_id, {"id": rid, "object_type": object_type},
+                                          {}, inst_in, eff_reason, operator, "MCP-UPSERT")
+                    changed_ids.append(rid)
+
+        updated = sum(1 for it in items_out if it["op"] == "update")
+        created = sum(1 for it in items_out if it["op"] == "create")
+        skipped = [it for it in items_out if it["op"] == "skipped"]
+
+        stale_marked = 0
+        if not dry_run and changed_ids:
+            for iid in dict.fromkeys(changed_ids):
+                info = _ri._invalidate_capability_results(project_id, iid)
+                stale_marked += int(info.get("marked") or 0)
+            for o in {oid}:
+                _ri._sync_rdf(project_id, o)
+
+        payload: dict[str, Any] = {
+            "ontology_id": oid, "object_type": object_type, "stable_key": key,
+            "dry_run": bool(dry_run), "replace_mode": bool(replace),
+            "input_count": len(rows), "updated": updated, "created": created,
+            "skipped": skipped,
+            "items": items_out,
+            "stale_marked": stale_marked,
+            "hint": ("dry_run=true：以上为试算预览，未落库；确认无误后去掉 dry_run 重调即生效。"
+                     if dry_run else
+                     "已落库；受影响能力结果已标记 stale（可用 capability_call 重算）。"),
+        }
+        trace = make_instance_upsert_steps(None, payload).to_trace()
+        record_trace(project_id, trace, source="mcp:instance_upsert")
         if include_trace:
             payload["process_trace"] = trace
         return json.dumps(payload, ensure_ascii=False)

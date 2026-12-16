@@ -24,6 +24,11 @@ def _deny(request: Request, status: int, code: str, message: str):
 
 async def auth_filter(request: Request, call_next):
     if not auth_svc.auth_enabled():
+        from ai_helper.config import set_current_llm_user
+        set_current_llm_user({
+            "id": "dev", "username": "dev", "role": "admin",
+            "grants": [], "tenant_id": "default",
+        })
         return await call_next(request)
 
     path, method = request.url.path, request.method
@@ -48,7 +53,28 @@ async def auth_filter(request: Request, call_next):
     project_id, ontology_id = auth_svc.resource_keys(
         method, path, request.query_params.get("project_id")
     )
-    if action not in auth_svc.effective_actions(user, project_id, ontology_id):
+    import tenant as tenant_svc
+    # 平台级操作：新建项目（POST /api/projects 集合级）本身不位于任何项目内，
+    # 应按全局角色判定。前端会为每个请求附带「当前选中项目」的 project_id，
+    # 若据此按该项目内的角色判定，会让在 viewer 项目（如 department 级同部门）
+    # 里的 modeler 被误拒创建项目（"当前角色无权执行 write 操作"）。
+    if method.upper() == "POST" and path.rstrip("/") == "/api/projects":
+        project_id, ontology_id = None, None
+    project = tenant_svc.get_project_record(project_id) if project_id else None
+    # V2 修复 D3（2026-11-26）：新模型项目跨可见范围一律 404「项目不存在」（不泄露存在性）。
+    # legacy（未确认可见性）项目维持现状：不在此拦截，404 隔离仍由各路由的
+    # ensure_project_access/same_tenant 链路承担，避免存量行为突变。
+    if project is not None and project.get("visibility") in tenant_svc.VISIBILITY_LEVELS:
+        if not tenant_svc.can_access_project(user, project):
+            auth_svc.audit(
+                "permission_denied",
+                actor=user.get("username", "-"),
+                target=path,
+                detail={"method": method, "action": action,
+                        "project_id": project_id, "reason": "project_not_visible"},
+            )
+            return _deny(request, 404, "NOT_FOUND", "项目不存在")
+    if action not in tenant_svc.effective_project_actions(user, project, project_id, ontology_id):
         auth_svc.audit(
             "permission_denied",
             actor=user.get("username", "-"),
@@ -61,4 +87,6 @@ async def auth_filter(request: Request, call_next):
         return _deny(request, 403, "FORBIDDEN", f"当前角色无权执行 {action} 操作")
 
     request.state.auth_user = user
+    from ai_helper.config import set_current_llm_user
+    set_current_llm_user(user)
     return await call_next(request)

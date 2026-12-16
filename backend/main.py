@@ -59,6 +59,36 @@ logger = get_logger("api.main")
 
 app = FastAPI(title=settings.app_name, version=settings.version)
 
+
+def _enforce_production_hardening() -> None:
+    """P0-2（2026-11-26 安全修复）：生产环境启动硬校验，import 期即执行（早于任何请求）。
+
+    安装器（installer/scripts/start-services.ps1）启动后端前会设置 ONTOLOGY_ENV=production
+    作为生产标记。生产态下：
+      - 显式关闭鉴权（ONTOLOGY_AUTH_ENABLED=false）→ 直接 RuntimeError 拒绝启动；
+      - CORS 白名单为空 → 大声告警（仅本机正则放行，外部调用方将全部被 CORS 拦截）。
+    本地开发/自动化回归不设 ONTOLOGY_ENV（或设 development），不受影响。
+    """
+    import auth as _auth  # 延迟 import，避免与模块初始化顺序耦合
+    env = (os.getenv("ONTOLOGY_ENV") or "").strip().lower()
+    if env != "production":
+        return
+    if not _auth.auth_enabled():
+        raise RuntimeError(
+            "生产环境（ONTOLOGY_ENV=production）禁止关闭鉴权（ONTOLOGY_AUTH_ENABLED=false）。"
+            "已拒绝启动。如确需无鉴权运行，请移除 ONTOLOGY_ENV=production 标记（仅限本地开发）。"
+        )
+    _origins = [o.strip() for o in os.getenv("ONTOLOGY_CORS_ORIGINS", "").split(",") if o.strip()]
+    if not _origins:
+        logger.critical(
+            "生产环境 ONTOLOGY_CORS_ORIGINS 为空：仅放行 localhost/127.0.0.1（任意端口），"
+            "任何非本机来源的浏览器调用都会被 CORS 拦截。请在 runtime-config.json 的 "
+            "backend.corsOrigins 配置外部来源后重启。"
+        )
+
+
+_enforce_production_hardening()
+
 # V2-05：httpOnly Cookie 会话要求 allow_credentials=True，此时不能用 allow_origins=["*"]。
 # 仅放行本机任意端口（离线安装器会动态重分配端口），外部来源需显式加入 ONTOLOGY_CORS_ORIGINS。
 _extra_origins = [o.strip() for o in os.getenv("ONTOLOGY_CORS_ORIGINS", "").split(",") if o.strip()]

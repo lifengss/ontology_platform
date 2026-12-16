@@ -44,3 +44,14 @@ def test_wrap_graph_filter_construct_with_limit():
 
 def test_graph_uri_for():
     assert graph_uri_for("abc123") == "urn:ontology:abc123"
+
+
+def test_graph_uri_for_project_scoped():
+    # P3：项目隔离命名图 urn:ontology:{pid}:{oid}
+    assert graph_uri_for("abc123", "p1") == "urn:ontology:p1:abc123"
+
+
+def test_wrap_graph_filter_project_scoped_uri():
+    q = "SELECT ?s WHERE { ?s a <u:A> }"
+    out = _wrap_graph_filter(q, "urn:ontology:p1:abc123")
+    assert out == "SELECT ?s WHERE { GRAPH <urn:ontology:p1:abc123> { ?s a <u:A> } }"

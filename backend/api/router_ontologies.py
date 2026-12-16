@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import copy
 import io
+import json
+import pathlib
 import re
 import threading
 import uuid
@@ -39,6 +41,7 @@ from modeling_translator import (
     translate_to_turtle,
     validate_business_layer,
 )
+from modeling_translator.turtle_parser import parse_turtle_to_ontology
 import schemadiff as sd
 from schemas.ontology import (
     ExportRequest,
@@ -172,15 +175,12 @@ def _backfill_object_fields(obj: dict, namespace: str) -> None:
             obj["stable_key_explicit"] = False  # 自动推断；用户显式指定时由 PATCH/PUT 置 True
 
 
-@router.post("", status_code=201)
-def create_ontology(
-    payload: OntologyCreate,
-    request: Request,
-    project_id: str = Depends(project_id_param),
-    namespace: str | None = Depends(namespace_param),
-):
+def _insert_new_ontology(request: Request, project_id: str,
+                         namespace: str | None, record: dict[str, Any],
+                         audit_action: str = "ontology_create") -> dict[str, Any]:
+    """新建本体落库（create / import-ttl / import-bundle 共用）：补齐系统字段 →
+    对象级回填 → 业务层校验 → 落库 → RDF 同步 → 审计。返回带系统字段的记录。"""
     user = current_user(request) or {}
-    record = payload.model_dump()
     record["id"] = uuid.uuid4().hex
     record["status"] = "draft"
     record["project_id"] = project_id
@@ -200,13 +200,24 @@ def create_ontology(
     store = _store_for(project_id)
     store.insert(record)
     _sync_rdf(project_id, record["id"])
-    audit_svc.record_from_request(request, "ontology_create", project_id=project_id,
+    audit_svc.record_from_request(request, audit_action, project_id=project_id,
                                   target_type="ontology", target_id=record["id"],
                                   target_name=record.get("name", ""), after=_model_view(record))
     sidecar_svc.record_from_request(request, sidecar_svc.TYPE_ONTOLOGY_CHANGE, project_id=project_id,
                                     target_type="ontology", target_id=record["id"],
                                     payload={"action": "create", "name": record.get("name", "")})
-    logger.info("create_ontology id=%s project_id=%s name=%s", record["id"], project_id, record["name"])
+    logger.info("%s id=%s project_id=%s name=%s", audit_action, record["id"], project_id, record["name"])
+    return record
+
+
+@router.post("", status_code=201)
+def create_ontology(
+    payload: OntologyCreate,
+    request: Request,
+    project_id: str = Depends(project_id_param),
+    namespace: str | None = Depends(namespace_param),
+):
+    record = _insert_new_ontology(request, project_id, namespace, payload.model_dump())
     return success(record, http_status=201)
 
 
@@ -246,6 +257,148 @@ def list_jobs(project_id: str = Depends(project_id_param)):
     items = [j for j in JOBS.values() if j.get("project_id") == project_id]
     items.sort(key=lambda j: j.get("created_at") or "", reverse=True)
     return success(list_payload(items, total=len(items), page=1, page_size=len(items) or 1))
+
+
+# ---------------------------------------------------------------------------
+# 导入通道（2026-11-23）：
+#   import-ttl    = TTL 互通导入（owl:Class/DatatypeProperty/ObjectProperty + SHACL
+#                   约束反向解析；cardinality/stable_key 等 TTL 未编码字段按默认回退，
+#                   见 modeling_translator/turtle_parser.py 的 warnings）；
+#   import-bundle = 完整模型包导入（保真复现：本体 JSON 全字段 + 数据字典 + 能力 +
+#                   命名空间 + TTL 附件，配套 /{id}/export-bundle 导出）。
+#   两者均创建为 draft（不入发布态），走与手工创建完全相同的业务层校验。
+#   注意：本段必须注册于 GET /{ontology_id} 之前——单段路径会被其通配吞掉（/jobs 同理）。
+# ---------------------------------------------------------------------------
+@router.post("/import-ttl", status_code=201)
+def import_ttl(
+    request: Request,
+    file: UploadFile = File(...),
+    project_id: str = Depends(project_id_param),
+    namespace: str | None = Depends(namespace_param),
+):
+    raw = file.file.read().decode("utf-8-sig", errors="replace")
+    try:
+        model = parse_turtle_to_ontology(raw)
+    except Exception as e:  # noqa: BLE001
+        raise ApiError("VALIDATION_ERROR", f"TTL 解析失败（非合法 Turtle 或结构无法识别）：{e}", http_status=422)
+    if not model["objects"]:
+        raise ApiError("VALIDATION_ERROR",
+                       "TTL 中未发现 owl:Class 对象（无内容可导入）——请确认文件为 OWL 本体定义",
+                       http_status=422)
+    name = pathlib.Path(file.filename or "imported-ttl").stem or "导入本体"
+    record: dict[str, Any] = {
+        "name": name,
+        "description": f"TTL 导入（{file.filename or '未命名'}）",
+        "modeling_type": "manual",
+        "version": "1",
+        "objects": model["objects"],
+        "constraints": model["constraints"],
+        "functions": [],
+    }
+    rec = _insert_new_ontology(request, project_id, namespace, record, audit_action="ontology_import_ttl")
+    return success({**rec, "warnings": model["warnings"]}, http_status=201)
+
+
+@router.post("/import-bundle", status_code=201)
+def import_bundle(
+    request: Request,
+    file: UploadFile = File(...),
+    project_id: str = Depends(project_id_param),
+    namespace: str | None = Depends(namespace_param),
+):
+    raw = file.file.read().decode("utf-8-sig", errors="replace")
+    try:
+        bundle = json.loads(raw)
+    except json.JSONDecodeError as e:
+        raise ApiError("VALIDATION_ERROR", f"模型包不是合法 JSON：{e}", http_status=422)
+    if not isinstance(bundle, dict) or bundle.get("format") != "ontology-platform-model-bundle":
+        raise ApiError("VALIDATION_ERROR",
+                       "不是本体平台完整模型包（format 不符）——请使用「导出模型包」产物导入；"
+                       "仅导入 TTL 请改用「导入 TTL」入口",
+                       http_status=422)
+    onto_in = bundle.get("ontology") or {}
+    clean = {k: onto_in[k] for k in ("name", "description", "modeling_type", "version",
+                                     "objects", "constraints", "functions") if onto_in.get(k) is not None}
+    if not clean.get("name"):
+        clean["name"] = pathlib.Path(file.filename or "imported-bundle").stem or "导入本体"
+    if not clean.get("modeling_type"):
+        clean["modeling_type"] = "manual"
+    rec = _insert_new_ontology(request, project_id, namespace, clean, audit_action="ontology_import_bundle")
+
+    now = _now()
+    # 数据字典（项目级词库）：canonical 冲突跳过；id 重新生成；system_bindings
+    # 保留（绑定的是 connection id，目标项目如无对应连接，走 dictionary 端点重绑）
+    terms_store = JsonStore(dict_svc.TERMS, project_id)
+    seen_canonicals = {t.get("canonical") for t in terms_store.all()}
+    terms_ok = terms_dup = 0
+    for t in bundle.get("dictionaryTerms") or []:
+        canonical = (t.get("canonical") or "").strip()
+        if not canonical or canonical in seen_canonicals:
+            terms_dup += 1
+            continue
+        seen_canonicals.add(canonical)
+        terms_store.insert({
+            "id": uuid.uuid4().hex,
+            "canonical": canonical,
+            "object_type": t.get("object_type"),
+            "property_id": t.get("property_id"),
+            "synonyms": t.get("synonyms") or [],
+            "system_bindings": t.get("system_bindings") or {},
+            "authoritative_source": t.get("authoritative_source"),
+            "created_at": now,
+            "updated_at": now,
+        })
+        terms_ok += 1
+
+    # 能力：name 冲突自动加后缀（_2/_3…）；ontology_id 重指到新本体；其余字段保真迁移
+    caps_store = JsonStore("capabilities", project_id)
+    seen_names = {c.get("name") for c in caps_store.all()}
+    caps_ok = caps_renamed = caps_dup = 0
+    for c in bundle.get("capabilities") or []:
+        base = (c.get("name") or "").strip()
+        if not base:
+            caps_dup += 1
+            continue
+        name, i = base, 2
+        while name in seen_names:
+            name = f"{base}_{i}"
+            i += 1
+        seen_names.add(name)
+        rec_c = dict(c)
+        rec_c["id"] = uuid.uuid4().hex
+        rec_c["name"] = name
+        rec_c["ontology_id"] = rec["id"]
+        rec_c.setdefault("version", "1")
+        caps_store.insert(rec_c)
+        caps_ok += 1
+        if name != base:
+            caps_renamed += 1
+
+    # 命名空间：id 冲突跳过（目标项目默认空间恒为 project_id）
+    ns_store = JsonStore("namespaces", project_id)
+    seen_ns = {n.get("id") for n in ns_store.all()}
+    ns_ok = ns_dup = 0
+    for n in bundle.get("namespaces") or []:
+        nid = n.get("id")
+        if not nid or nid in seen_ns:
+            ns_dup += 1
+            continue
+        seen_ns.add(nid)
+        ns_store.insert({**n, "id": nid})
+        ns_ok += 1
+
+    audit_svc.record_from_request(request, "ontology_import_bundle_assets", project_id=project_id,
+                                  target_type="ontology", target_id=rec["id"],
+                                  target_name=rec.get("name", ""),
+                                  detail={"terms": terms_ok, "capabilities": caps_ok, "namespaces": ns_ok,
+                                          "skipped_terms": terms_dup, "skipped_capabilities": caps_dup,
+                                          "skipped_namespaces": ns_dup})
+    return success({
+        "ontology": rec,
+        "imported": {"dictionaryTerms": terms_ok, "capabilities": caps_ok, "namespaces": ns_ok},
+        "skipped": {"dictionaryTerms": terms_dup, "capabilities": caps_dup, "namespaces": ns_dup},
+        "renamedCapabilities": caps_renamed,
+    }, http_status=201)
 
 
 @router.get("/{ontology_id}")
@@ -1161,6 +1314,38 @@ def export_ontology(ontology_id: str, _req: ExportRequest | None = None, project
     ttl = translate_to_turtle(rec)
     filename = f"{rec.get('name', ontology_id)}.ttl".replace(" ", "_")
     return success({"format": "turtle", "content": ttl, "filename": filename})
+
+
+@router.post("/{ontology_id}/export-bundle")
+def export_bundle(ontology_id: str, request: Request, project_id: str = Depends(project_id_param)):
+    """完整模型包导出（保真复现通道，2026-11-23）。
+
+    单一 JSON 文件包含：本体业务层 JSON 全字段（TTL 派生源，含 cardinality/
+    stable_key/business_definition 等 TTL 无法编码的字段）+ TTL 附件 + 项目级
+    数据字典词条 + 关联能力（ontology_id 指向本体的）+ 命名空间。
+    在其他实例/项目经 POST /api/ontologies/import-bundle 导入即可完整复现。
+    """
+    rec = _store_for(project_id).get(ontology_id)
+    if not rec:
+        raise ApiError("NOT_FOUND", "本体不存在", http_status=404)
+    ensure_schema_visible(request, project_id, rec)
+    ttl = translate_to_turtle(rec)
+    bundle = {
+        "format": "ontology-platform-model-bundle",
+        "version": 1,
+        "exportedAt": _now(),
+        "source": {"ontology_id": ontology_id, "ontology_name": rec.get("name", ""), "project_id": project_id},
+        "ontology": {k: rec.get(k) for k in ("name", "description", "modeling_type", "version",
+                                             "objects", "constraints", "functions")},
+        "ttl": ttl,
+        "dictionaryTerms": JsonStore(dict_svc.TERMS, project_id).all(),
+        "capabilities": [c for c in JsonStore("capabilities", project_id).all()
+                         if c.get("ontology_id") == ontology_id],
+        "namespaces": JsonStore("namespaces", project_id).all(),
+    }
+    content = json.dumps(bundle, ensure_ascii=False, indent=2)
+    filename = f"{rec.get('name', ontology_id)}.modelbundle.json".replace(" ", "_")
+    return success({"format": "model-bundle", "content": content, "filename": filename})
 
 
 @router.post("/{ontology_id}/snapshot")

@@ -19,7 +19,8 @@ from mcp_server import get_mcp_server
 from schemas.mcp import ConnectionConfig, ConnectionCreate
 from schema_drift import assert_connection_allowed, check_connection, field_feedback, health_info, resolve_drift
 
-from tenant import current_user, project_tenant_guard  # V2-06 租户隔离（TC-06-01）/ V2-11 审计 actor
+import tenant as tenant_svc  # V2-06 租户隔离（TC-06-01）/ V2-11 审计 actor / 2026-11-26 P0-3 补漏
+from tenant import current_user, project_tenant_guard
 
 router = APIRouter(prefix="/api/mcp", tags=["mcp"], dependencies=[Depends(project_tenant_guard)])
 logger = get_logger("api.mcp")
@@ -281,12 +282,15 @@ def _merge_op_params(
 
 @router.post("/server/publish")
 def publish_server(
+    request: Request,
     ontology_id: str | None = None,
     project_id: str | None = None,
     body: _McpServerOpBody | None = None,
 ):
     """由本体一键发布 MCP Server（project_id/ontology_id 可走 query 或 JSON body）。"""
     pid, ontology_id = _merge_op_params(project_id, ontology_id, body)
+    # P0-3：project_id 走 body 时 router 级 guard（只读 query）拦不到 → 显式校验
+    tenant_svc.ensure_project_access(request, pid)
     if not ontology_id:
         raise ApiError("VALIDATION_ERROR", "缺少 ontology_id（query 参数或 JSON body）", http_status=422)
     result = _server.publish(project_id=pid, ontology_id=ontology_id)
@@ -297,12 +301,14 @@ def publish_server(
 
 @router.post("/server/unpublish")
 def unpublish_server(
+    request: Request,
     ontology_id: str | None = None,
     project_id: str | None = None,
     body: _McpServerOpBody | None = None,
 ):
     """取消发布：不带 ontology_id=整个项目下线；带 ontology_id=仅下线该本体（清单空则项目下线）。"""
     pid, ontology_id = _merge_op_params(project_id, ontology_id, body)
+    tenant_svc.ensure_project_access(request, pid)  # P0-3：body 传参补漏
     result = _server.unpublish(project_id=pid, ontology_id=ontology_id)
     return success(result)
 
@@ -353,11 +359,17 @@ def set_tool_config(
 
 @router.post("/server/token", status_code=201)
 def generate_server_token(
+    request: Request,
     project_id: str | None = None,
     body: _McpServerOpBody | None = None,
 ):
-    """生成/轮换项目 MCP 接入 token（P0-2）。旧 token 立即失效，需重新分发。project_id 可走 query 或 JSON body。"""
+    """生成/轮换项目 MCP 接入 token（P0-2）。旧 token 立即失效，需重新分发。project_id 可走 query 或 JSON body。
+
+    P1（2026-11-26）：完整 token 仅本次响应返回一次（201），此后 GET 查询只给脱敏值；
+    优先改用服务账号（/server/service-accounts）按角色授权，而非共享整项目 token。
+    """
     pid, _ = _merge_op_params(project_id, None, body)
+    tenant_svc.ensure_project_access(request, pid)  # P0-3：body 传参补漏
     rec = _server.generate_token(pid)
     return success({
         "token": rec["token"],
@@ -368,18 +380,149 @@ def generate_server_token(
 
 @router.post("/server/token/revoke")
 def revoke_server_token(
+    request: Request,
     project_id: str | None = None,
     body: _McpServerOpBody | None = None,
 ):
     """吊销项目 MCP 接入 token（吊销后该项目 /mcp/{pid} 所有连接 401）。project_id 可走 query 或 JSON body。"""
     pid, _ = _merge_op_params(project_id, None, body)
+    tenant_svc.ensure_project_access(request, pid)  # P0-3：body 传参补漏
     return success(_server.revoke_token(pid))
 
 
 @router.get("/server/token")
-def get_server_token(project_id: str = Depends(project_id_param)):
-    """查询项目 MCP 接入 token（含当前值，供前端展示/复制）。"""
+def get_server_token(request: Request, project_id: str = Depends(project_id_param)):
+    """查询项目 MCP 接入 token（**P0-1 脱敏**：仅返回前 8 位 + 掩码，完整值只在生成/轮换时返回一次）。"""
+    tenant_svc.ensure_project_access(request, project_id)
     return success(_server.token_status(project_id))
+
+
+# --------------------------------------------------------------------------- #
+# P1 MCP 服务账号（2026-11-26，docs/多租户权限修复方案.md §P1）
+# 机器身份模型：token 只存 sha256（明文仅创建/轮换响应返回一次）；role=read 只暴露
+# 查询类工具、role=execute 含写类；scopes 收窄到指定本体；tools/call 审计 actor=mcp:<name>。
+# 管理端点仅 project_admin（新模型强制，legacy 维持现状口径）。
+# --------------------------------------------------------------------------- #
+class _SaCreateBody(BaseModel):
+    name: str
+    role: str
+    scopes: list[str] | None = None
+    expires_at: str | None = None
+
+
+class _SaPatchBody(BaseModel):
+    role: str | None = None
+    scopes: list[str] | None = None
+    disabled: bool | None = None
+    expires_at: str | None = None  # 显式 null = 清除过期时间；不传 = 不变
+
+
+class _SaTokenBody(BaseModel):
+    expires_at: str | None = None
+
+
+def _sa_audit(event: str, request: Request, project_id: str, target: str, detail: dict | None = None) -> None:
+    try:
+        from auth import audit as audit_event
+        actor = (current_user(request) or {}).get("username", "-")
+        audit_event(event, actor=actor, target=f"{project_id}/{target}", detail=detail or {})
+    except Exception:  # noqa: BLE001——审计失败不阻断主流程
+        logger.warning("audit %s 失败 project_id=%s target=%s", event, project_id, target)
+
+
+@router.post("/service-accounts", status_code=201)
+def create_service_account(request: Request, body: _SaCreateBody,
+                           project_id: str = Depends(project_id_param)):
+    """创建服务账号 + 首枚 token（P1）。完整 token 仅本次响应返回一次，此后查询只给元信息。
+
+    role: read（仅查询类工具）| execute（含 action_invoke/capability_call 写类）；
+    scopes: 允许访问的 ontology_id 列表，空=全部已发布本体。
+    """
+    tenant_svc.ensure_project_access(request, project_id, min_role="project_admin")
+    try:
+        acct, plain = _server.create_service_account(
+            project_id, name=body.name, role=body.role,
+            scopes=body.scopes, expires_at=body.expires_at,
+            created_by=(current_user(request) or {}).get("username", "-"))
+    except ValueError as e:
+        raise ApiError("VALIDATION_ERROR", str(e), http_status=422)
+    _sa_audit("mcp_service_account_created", request, project_id, acct["id"],
+              {"name": acct["name"], "role": acct["role"], "scopes": acct["scopes"]})
+    return success({
+        "account": acct,
+        "token": plain,
+        "usage": "Authorization: Bearer <token>（推荐）或 URL ?token=<token>；仅支持 Streamable HTTP 传输",
+        "note": "完整 token 仅本次返回一次，请立即保存；遗失请轮换（POST /api/mcp/service-accounts/{id}/tokens）。",
+    }, http_status=201)
+
+
+@router.get("/service-accounts")
+def list_service_accounts(request: Request, project_id: str = Depends(project_id_param)):
+    """服务账号列表（脱敏：无 token 值，仅数量/创建时间/吊销态元信息）。"""
+    tenant_svc.ensure_project_access(request, project_id, min_role="project_admin")
+    return success({"items": _server.list_service_accounts(project_id)})
+
+
+@router.patch("/service-accounts/{account_id}")
+def patch_service_account(request: Request, account_id: str, body: _SaPatchBody,
+                          project_id: str = Depends(project_id_param)):
+    """改 role / scopes / disabled / expires_at（传了才改；expires_at 显式 null=清除）。"""
+    tenant_svc.ensure_project_access(request, project_id, min_role="project_admin")
+    patch = body.model_dump(exclude_unset=True)
+    try:
+        updated = _server.patch_service_account(project_id, account_id, **patch)
+    except ValueError as e:
+        raise ApiError("VALIDATION_ERROR", str(e), http_status=422)
+    if updated is None:
+        raise ApiError("NOT_FOUND", "服务账号不存在", http_status=404)
+    _sa_audit("mcp_service_account_updated", request, project_id, account_id, patch)
+    return success(updated)
+
+
+@router.delete("/service-accounts/{account_id}")
+def delete_service_account(request: Request, account_id: str,
+                           project_id: str = Depends(project_id_param)):
+    """删除服务账号（其全部 token 立即失效）。"""
+    tenant_svc.ensure_project_access(request, project_id, min_role="project_admin")
+    if not _server.get_service_account(project_id, account_id):
+        raise ApiError("NOT_FOUND", "服务账号不存在", http_status=404)
+    _server.delete_service_account(project_id, account_id)
+    _sa_audit("mcp_service_account_deleted", request, project_id, account_id)
+    return success({"deleted": True})
+
+
+@router.post("/service-accounts/{account_id}/tokens", status_code=201)
+def add_service_account_token(request: Request, account_id: str,
+                              body: _SaTokenBody | None = None,
+                              project_id: str = Depends(project_id_param)):
+    """新增（轮换）一枚 token：旧 token 不自动失效（需单独吊销）。明文仅本次返回一次。"""
+    tenant_svc.ensure_project_access(request, project_id, min_role="project_admin")
+    hit = _server.add_account_token(project_id, account_id,
+                                    expires_at=(body.expires_at if body else None))
+    if hit is None:
+        raise ApiError("NOT_FOUND", "服务账号不存在", http_status=404)
+    tok, plain = hit
+    _sa_audit("mcp_service_token_added", request, project_id, f"{account_id}/{tok['id']}")
+    return success({
+        "token_id": tok["id"],
+        "token": plain,
+        "created_at": tok["created_at"],
+        "expires_at": tok["expires_at"],
+        "note": "完整 token 仅本次返回一次，请立即保存；旧 token 仍在有效期，需时 DELETE 吊销。",
+    }, http_status=201)
+
+
+@router.delete("/service-accounts/{account_id}/tokens/{token_id}")
+def revoke_service_account_token(request: Request, account_id: str, token_id: str,
+                                 project_id: str = Depends(project_id_param)):
+    """吊销单个 token（立即失效，幂等）。"""
+    tenant_svc.ensure_project_access(request, project_id, min_role="project_admin")
+    if not _server.get_service_account(project_id, account_id):
+        raise ApiError("NOT_FOUND", "服务账号不存在", http_status=404)
+    if not _server.revoke_account_token(project_id, account_id, token_id):
+        raise ApiError("NOT_FOUND", "token 不存在或已吊销", http_status=404)
+    _sa_audit("mcp_service_token_revoked", request, project_id, f"{account_id}/{token_id}")
+    return success({"revoked": True})
 
 
 @router.get("/ontologies")

@@ -3,7 +3,9 @@
 # 兼容 PowerShell 5.1（无 ?./&&/Parallel）。所有生成的 .json/.ini/.bat 均为 UTF-8 无 BOM。
 param(
     [string]$InstallDir = "",
-    [string]$LogFile = ""
+    [string]$LogFile = "",
+    # 测试开关：强制走捆绑 Python 路径（跳过系统解释器检测），用于安装测试验证 embedded/MSI 分支
+    [switch]$ForceBundledPython
 )
 
 $ErrorActionPreference = "Stop"
@@ -176,19 +178,53 @@ try {
 
 # ---------------------------------------------------------------------------
 # 1. 端口检测与自动重分配（默认：backend 8000 / frontend 8123 / fuseki 3030 / neo4j 7474+7687 / postgres 5432）
+# 2026-11-23 升级模式：scripts/runtime-config.json 已存在（对已有安装重跑 = update 补丁）时
+# 沿用既有端口配置，不重新检测/重分配——避免升级安装期间端口漂移导致数据/文档引用失效。
+# 若旧端口当前被占用（多为平台服务未停止），警告并继续沿用（停止服务后重跑即可）。
 # ---------------------------------------------------------------------------
 $ports = @{}
 $portDefaults = @{ "backend" = 8000; "frontend" = 8123; "fuseki" = 3030; "neo4jHttp" = 7474; "neo4jBolt" = 7687; "postgres" = 5432 }
-Log "--- 端口检测 ---"
-foreach ($k in @("fuseki", "neo4jHttp", "neo4jBolt", "postgres", "backend", "frontend")) {
-    $def = $portDefaults[$k]
-    if (Test-PortInUse $def) {
-        $new = Get-NextFreePort $def
-        $ports[$k] = $new
-        Log "端口 $def 被占用 → 自动重分配 $k = $new"
-    } else {
-        $ports[$k] = $def
-        Log "端口 $def 空闲 → $k = $def"
+$existingCfg = Join-Path $InstallDir "scripts\runtime-config.json"
+if (Test-Path $existingCfg) {
+    Log "升级模式：检测到已有 runtime-config.json → 沿用既有端口配置（不重分配）"
+    try {
+        $cfgOld = Get-Content $existingCfg -Raw | ConvertFrom-Json
+        foreach ($k in @("fuseki", "neo4jHttp", "neo4jBolt", "postgres", "backend", "frontend")) {
+            $p = $cfgOld.ports.$k
+            if (-not $p) { $p = $portDefaults[$k] }
+            $ports[$k] = [int]$p
+            if (Test-PortInUse $ports[$k]) {
+                Log ("警告：沿用端口 {0}={1} 当前被占用（多为平台服务未停止）——请停止平台服务后重跑安装；本次仍沿用该端口" -f $k, $ports[$k])
+            } else {
+                Log ("沿用端口 {0} = {1}" -f $k, $ports[$k])
+            }
+        }
+    } catch {
+        Log ("读取既有 runtime-config.json 失败（{0}）→ 回退全新端口检测" -f $_.Exception.Message)
+        foreach ($k in @("fuseki", "neo4jHttp", "neo4jBolt", "postgres", "backend", "frontend")) {
+            $def = $portDefaults[$k]
+            if (Test-PortInUse $def) {
+                $new = Get-NextFreePort $def
+                $ports[$k] = $new
+                Log "端口 $def 被占用 → 自动重分配 $k = $new"
+            } else {
+                $ports[$k] = $def
+                Log "端口 $def 空闲 → $k = $def"
+            }
+        }
+    }
+} else {
+    Log "全新安装：执行端口检测"
+    foreach ($k in @("fuseki", "neo4jHttp", "neo4jBolt", "postgres", "backend", "frontend")) {
+        $def = $portDefaults[$k]
+        if (Test-PortInUse $def) {
+            $new = Get-NextFreePort $def
+            $ports[$k] = $new
+            Log "端口 $def 被占用 → 自动重分配 $k = $new"
+        } else {
+            $ports[$k] = $def
+            Log "端口 $def 空闲 → $k = $def"
+        }
     }
 }
 
@@ -226,7 +262,23 @@ if ($javaMode -eq "bundled") {
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         $tmpExtract = Join-Path $depsDir "_jdk_extract"
         if (Test-Path $tmpExtract) { Remove-Item $tmpExtract -Recurse -Force }
-        [System.IO.Compression.ZipFile]::ExtractToDirectory($jdkZip, $tmpExtract)
+        # 2026-11-20 安装修复记录：196MB JDK zip 的 ExtractToDirectory 在该用户机器上偶发
+        # 异常终止（zip 本身完好、CRC 全通过）——失败时清临时目录重试一次，仍失败给出
+        # "重跑安装即可恢复"的明确指引（下次重跑走"已存在跳过"或重新解压）
+        $jdkExtractOk = $false
+        for ($attempt = 1; $attempt -le 2 -and -not $jdkExtractOk; $attempt++) {
+            try {
+                if ($attempt -gt 1) { Log "JDK 解压重试（第 2 次）..." }
+                [System.IO.Compression.ZipFile]::ExtractToDirectory($jdkZip, $tmpExtract)
+                $jdkExtractOk = $true
+            } catch {
+                Log ("JDK 解压第 {0} 次失败：{1}" -f $attempt, $_.Exception.Message)
+                if (Test-Path $tmpExtract) { Remove-Item $tmpExtract -Recurse -Force -ErrorAction SilentlyContinue }
+            }
+        }
+        if (-not $jdkExtractOk) {
+            Fail "捆绑 JDK 解压连续两次失败（zip 完好，多为杀毒软件/磁盘瞬时干扰）；重跑安装即可恢复——上次失败会清残留后重新解压"
+        }
         $inner = Get-ChildItem $tmpExtract -Directory | Select-Object -First 1
         Move-Item $inner.FullName $jdkDir
         Remove-Item $tmpExtract -Recurse -Force
@@ -302,25 +354,68 @@ foreach ($c in ($candidatePaths | Select-Object -Unique)) {
         $eligible += [pscustomobject]@{ Minor = $minor; Path = $c }
     } catch {}
 }
+# 测试开关：强制走捆绑路径（安装测试验证 embedded/MSI 分支时绕过系统解释器）
+if ($ForceBundledPython) { $eligible = @(); Log "测试开关 -ForceBundledPython：跳过系统 Python 检测结果，直接走捆绑路径" }
 if ($eligible.Count -gt 0) {
     $pick = $eligible | Sort-Object Minor | Select-Object -First 1
     $pythonExe = $pick.Path
     $pyMode = "system"
     Log ("检测到系统 Python 3.{0}（含 pip，wheelhouse 支持 3.{1}）→ 使用系统解释器（跳过捆绑 Python 安装）：{2}" -f $pick.Minor, ($supportedMinors -join '/'), $pythonExe)
 } else {
-    Log ("未检测到 wheelhouse 支持的系统 Python（支持 3.{0}）→ 使用捆绑安装器 3.10.11" -f ($supportedMinors -join '/'))
+    Log ("未检测到 wheelhouse 支持的系统 Python（支持 3.{0}）→ 使用捆绑 Python（绿色 embeddable 部署优先，MSI 安装器兜底）" -f ($supportedMinors -join '/'))
     $pyMode = "bundled"
     $pyTarget = Join-Path $runtime "python"
     $pyExeBundled = Join-Path $pyTarget "python.exe"
     if (Test-PythonRunnable $pyExeBundled) {
         Log "捆绑 Python 已就绪（试运行通过），跳过安装：$pyTarget"
+        # 上次安装（或上一次本脚本运行）已部署好 embeddable → 按 _pth 特征恢复 embedded 模式，
+        # 否则会误入 venv 分支（embeddable 精简 stdlib 无 venv 模块，venv 创建必失败）
+        if (Test-Path (Join-Path $pyTarget "python310._pth")) {
+            $pyMode = "embedded"
+            $pythonExe = $pyExeBundled
+            Log "检测到 python310._pth（embeddable 绿色部署特征）→ embedded 模式（不建 venv）"
+        }
     } else {
-        # 复用判据=试运行而非"文件存在"（2026-10-30 远程机实锤：上次装到一半的残缺目录
-        # python.exe 在但标准库缺失，旧逻辑反复跳过 → venv 必失败）。不可运行则清空重装。
         if (Test-Path $pyTarget) {
             Log "检测到无法运行的残留捆绑 Python（多为上次安装中断），清空重装：$pyTarget"
             Remove-Item $pyTarget -Recurse -Force
         }
+        # ---- 首选：embeddable zip 绿色部署（2026-11-20 远程机 MSI 故障报告 P1 长期最优解）----
+        # 不跑 MSI：无注册表登记、无 Package Cache、无 LaunchCondition/1603/引擎栈溢出，
+        # 与机器历史状态完全无关（幽灵登记/中断回滚等一律免疫）。
+        # embeddable 精简 stdlib 无 venv 模块 → 不建 venv，pip/依赖直接装入 embed 目录（安装目录专属运行时）。
+        $embedZip = (Get-ChildItem $runtime -Filter "python-3.10*-embed-amd64.zip" -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+        if ($embedZip) {
+            Log ("绿色部署捆绑 Python（embeddable 解压，无 MSI 依赖）：{0}" -f $embedZip)
+            try {
+                New-Item -ItemType Directory -Path $pyTarget -Force | Out-Null
+                Expand-Archive $embedZip $pyTarget -Force
+                # python310._pth 默认注释掉 import site（隔离模式）→ 解注释启用 site/pip/site-packages
+                $pth = Join-Path $pyTarget "python310._pth"
+                if (Test-Path $pth) {
+                    (Get-Content $pth -Raw) -replace '#import site', 'import site' | Set-Content $pth -Encoding ASCII -NoNewline
+                } else {
+                    throw ("python310._pth 未找到：{0}" -f $pth)
+                }
+                $env:PYTHONHOME = $null; $env:PYTHONPATH = $null
+                if (Test-PythonRunnable $pyExeBundled) {
+                    $pyMode = "embedded"
+                    $pythonExe = $pyExeBundled
+                    Log ("绿色部署完成（试运行通过）：{0}" -f $pyTarget)
+                } else {
+                    throw "解压后解释器试运行未通过"
+                }
+            } catch {
+                Log ("绿色部署失败（{0}），回退 MSI 安装器兜底..." -f $_.Exception.Message)
+                if (Test-Path $pyTarget) { Remove-Item $pyTarget -Recurse -Force }
+            }
+        } else {
+            Log "runtime 下无 embeddable zip（python-3.10*-embed-amd64.zip），直接走 MSI 安装器兜底"
+        }
+    }
+    if ($pyMode -eq "bundled") {
+        # ---- 兜底：MSI 安装器静默安装（2026-10-30 远程机曾在此路径遇幽灵登记+MSI 引擎崩溃，
+        # 已有 D2 幽灵清理 + /L 日志 + 轮询 + repair /a 纯解包三重防线）----
         # 捆绑兜底恒为 3.10（wheelhouse 必有 cp310 变体）。直接 glob，不猜文件名
         # （旧模板 "python-3.10.$targetMinor-amd64.exe" 会生成不存在的 python-3.10.10，靠通配兜底才没出错）
         $pyInstaller = (Get-ChildItem $runtime -Filter "python-3.10*-amd64.exe" -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
@@ -328,7 +423,10 @@ if ($eligible.Count -gt 0) {
             $found = Get-ChildItem $runtime -Filter "python-*-amd64.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
             if ($found) { $pyInstaller = $found.FullName }
         }
-        if (-not (Test-Path $pyInstaller)) { Fail "缺少捆绑 Python 安装包（runtime\python-*-amd64.exe）" }
+        if (-not (Test-Path $pyInstaller)) { Fail "缺少捆绑 Python（runtime\python-3.10*-embed-amd64.zip 与 python-*-amd64.exe 均缺失）" }
+        if (Test-PythonRunnable $pyExeBundled) {
+            Log "捆绑 Python 已就绪（试运行通过），跳过安装：$pyTarget"
+        } else {
         # 2026-10-30 远程机修复（D2）：静默安装前先清"指向本目录"的 Python 幽灵注册表，
         # 否则 MSI 进"维护模式" → 4 秒返 1603 死循环（见 docs/OntologyPlatform-Python-3.10安装故障分析与修复报告.md §2.1）
         Clear-PhantomPythonReg $pyTarget
@@ -380,14 +478,50 @@ if ($eligible.Count -gt 0) {
         Log ("捆绑 Python 就绪（试运行通过，耗时约 {0} 秒）：{1}（引导进程 exit={2}）" -f $elapsed, $pyTarget, $pyExit)
     }
     $pythonExe = $pyExeBundled
-}
-# venv（两种模式统一走 runtime\venv；已存在则跳过）
-$venvDir = Join-Path $runtime "venv"
-$venvPython = Join-Path $venvDir "Scripts\python.exe"
-$depsMarker = Join-Path $venvDir ".deps-installed"
-if (Test-Path $depsMarker) {
+    }
+    }
+    # ---------------------------------------------------------------------------
+    # 3.1 依赖安装（按 Python 模式）：
+    #   embedded = 绿色部署（embeddable 无 venv 模块）→ pip/依赖直接装入 embed 目录，
+    #              不创建 runtime\venv，启动脚本按 runtime\python\python.exe 定位；
+    #   system/bundled = 沿用 runtime\venv（隔离、可整体删除重装）。
+    # ---------------------------------------------------------------------------
+    $pipPython = $null
+    if ($pyMode -eq "embedded") {
+    $depsMarker = Join-Path $pyTarget ".deps-installed"
+    if (Test-Path $depsMarker) {
+    Log "捆绑 Python（embedded）依赖已就绪，跳过：$pyTarget"
+    $pipPython = $pythonExe
+    } else {
+    $getPip = Join-Path $runtime "get-pip.py"
+    if (-not (Test-Path $getPip)) { Fail "缺少 get-pip.py（runtime\get-pip.py）——无法为绿色部署 Python 安装 pip" }
+    Log "get-pip（离线，get-pip.py 内嵌 pip wheel）..."
+    $env:PYTHONHOME = $null; $env:PYTHONPATH = $null
+    # 2026-11-20 实锤（全新机器模拟）：全局 $EAP=Stop 下，pip 打到 stderr 的依赖检查警告
+    # （"ERROR: pip's dependency resolver does not..."）会被包装成 terminating NativeCommandError
+    # 直接杀死脚本（无 ERROR 日志、result 不更新、install.log 静默截断）。与 java/neo4j/icacls
+    # 各段同款防御：native 调用前临时降 Continue，成败只看 $LASTEXITCODE。
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    & $pythonExe $getPip --no-warn-script-location 2>&1 | ForEach-Object { Log ("pip| " + $_) }
+    $getPipCode = $LASTEXITCODE
+    if ($getPipCode -ne 0) { $ErrorActionPreference = $prevEap; Fail "get-pip 失败 exit=$getPipCode（见上方 pip| 行）" }
+    Log "离线安装后端依赖（wheelhouse → embed 目录，无 venv）..."
+    & $pythonExe -m pip install --no-index --find-links (Join-Path $runtime "wheelhouse") -r (Join-Path $InstallDir "backend\requirements.txt") 2>&1 | ForEach-Object { Log ("pip| " + $_) }
+    $whCode = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
+    if ($whCode -ne 0) { Fail "离线安装后端依赖失败 exit=$whCode（见上方 pip| 行）" }
+    Set-Content -Path $depsMarker -Value "ok" -Encoding ascii
+    $pipPython = $pythonExe
+    Log ("embedded Python 依赖就绪：{0}" -f $pyTarget)
+    }
+    } else {
+    $venvDir = Join-Path $runtime "venv"
+    $venvPython = Join-Path $venvDir "Scripts\python.exe"
+    $depsMarker = Join-Path $venvDir ".deps-installed"
+    if (Test-Path $depsMarker) {
     Log "Python venv 与依赖已就绪，跳过：$venvDir"
-} else {
+    } else {
     # 残留 venv 可运行才复用（试运行判据，与捆绑 Python 同口径）；不可运行则清空重建
     # （2026-10-30 实锤：中断安装会留下"python.exe 在但标准库不全"的残缺 venv，旧逻辑直接复用必挂）
     if ((Test-Path $venvPython) -and (-not (Test-PythonRunnable $venvPython))) {
@@ -397,20 +531,31 @@ if (Test-Path $depsMarker) {
     if (-not (Test-Path $venvPython)) {
         Log "创建 Python venv..."
         $env:PYTHONHOME = $null; $env:PYTHONPATH = $null   # 二次保险（见 Python 检测段说明）
+        $prevEap = $ErrorActionPreference
+        $ErrorActionPreference = "Continue"
         & $pythonExe -m venv $venvDir
-        if ($LASTEXITCODE -ne 0) {
+        $venvCode = $LASTEXITCODE
+        $ErrorActionPreference = $prevEap
+        if ($venvCode -ne 0) {
             $probe = (& $pythonExe -c "import sys,encodings;print(sys.prefix)" 2>&1 | Out-String).Trim()
-            Fail ("venv 创建失败：解释器 {0} 试运行探测：{1}（多为残缺安装——Lib\ / python310.zip 缺失；删除 runtime\python 后重跑安装即可）" -f $pythonExe, $probe.Substring(0, [Math]::Min(160, $probe.Length)))
+            Fail ("venv 创建失败 exit={0}：解释器 {1} 试运行探测：{2}（多为残缺安装——Lib\ / python310.zip 缺失；删除 runtime\python 后重跑安装即可）" -f $venvCode, $pythonExe, $probe.Substring(0, [Math]::Min(160, $probe.Length)))
         }
     }
     Log "离线安装后端依赖（wheelhouse）..."
     # 2026-11-20 安装测试教训：--quiet 会吞掉 pip 具体报错（只留 exit≠0，日志只见"wheelhouse 不完整？"）
     # 改为完整输出进 install.log；缺包类错误（No matching distribution found）一眼可定位
+    # EAP 同 embedded 段：pip stderr 警告在 Stop 下会杀死脚本
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
     & $venvPython -m pip install --no-index --find-links (Join-Path $runtime "wheelhouse") -r (Join-Path $InstallDir "backend\requirements.txt") 2>&1 | ForEach-Object { Log ("pip| " + $_) }
-    if ($LASTEXITCODE -ne 0) { Fail "离线安装后端依赖失败（见上方 pip| 行）" }
+    $whCode = $LASTEXITCODE
+    $ErrorActionPreference = $prevEap
+    if ($whCode -ne 0) { Fail "离线安装后端依赖失败 exit=$whCode（见上方 pip| 行）" }
     Set-Content -Path $depsMarker -Value "ok" -Encoding ascii
     Log "venv 就绪：$venvDir"
-}
+    }
+    $pipPython = $venvPython
+    }
 
 # ---------------------------------------------------------------------------
 # 4. Postgres：全新数据目录 initdb（ont 用户/库）；已初始化则跳过
@@ -426,6 +571,19 @@ $pgData = Join-Path $pgDataRoot "pgdata"
 $pgBin = Join-Path $pgRoot "bin"
 New-Item -ItemType Directory -Path $pgDataRoot -Force | Out-Null
 if (-not (Test-Path (Join-Path $pgBin "initdb.exe"))) { Fail "缺少捆绑 Postgres：$pgRoot" }
+# 2026-11-20 安装修复记录固化：EDB postgres.exe 依赖 VC++ 运行库（vcruntime140/_1/msvcp140），
+# 部分用户机器 System32 无这些 DLL → postgres -V 报 0xC0000135 起不来。捆绑 JDK 自带同款
+# 运行库 → 缺失时从 jdk-21/bin 补到 pgsql/bin（对 Postgres 目录局部修复，不动系统）。
+if ($javaHome -and (Test-Path (Join-Path $javaHome "bin\vcruntime140.dll"))) {
+    foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")) {
+        $src = Join-Path $javaHome "bin\$dll"
+        $dst = Join-Path $pgBin $dll
+        if ((Test-Path $src) -and (-not (Test-Path $dst))) {
+            Copy-Item $src $dst -Force
+            Log "补齐 Postgres VC++ 运行库：$dll ← jdk-21/bin（机器缺 VC++ 运行库的防御）"
+        }
+    }
+}
 $env:PATH = "$pgBin;$env:PATH"
 if (Test-Path (Join-Path $pgData "PG_VERSION")) {
     Log "Postgres 数据目录已初始化，跳过 initdb：$pgData"
@@ -593,6 +751,12 @@ $cFuseki = [string]$ports["fuseki"]
 $cNeo4jHttp = [string]$ports["neo4jHttp"]
 $cNeo4jBolt = [string]$ports["neo4jBolt"]
 $cPg = [string]$ports["postgres"]
+# CORS 白名单持久化（2026-11-20 hotfix：hotfix/修复方案-后端启动与CORS白名单.md）：
+# runtime-config.json 新增 backend.corsOrigins，start-services.ps1 启动后端前读取并以逗号
+# 连接注入 ONTOLOGY_CORS_ORIGINS（后端 main.py 仅放行 localhost/127.0.0.1 正则来源，
+# 局域网 IP 来源必须经此变量显式放行）。默认只写本机前端来源，端口用重分配后的实际值
+# （前端端口可能非 8123）；部署机需要局域网访问时，在此文件数组里追加
+# "http://<LAN-IP>:<frontend>" 后重启后端——勿把现场 IP 写死进安装包。
 $cfg = @"
 {
   "installDir": "$($InstallDir -replace '\\', '/')",
@@ -604,11 +768,12 @@ $cfg = @"
     "neo4jBolt": $cNeo4jBolt,
     "postgres": $cPg
   },
+  "backend": { "corsOrigins": ["http://localhost:$cFrontend", "http://127.0.0.1:$cFrontend"] },
   "jena": { "baseUrl": "http://localhost:$cFuseki", "dataset": "ontology" },
   "neo4j": { "user": "neo4j", "password": "neo4jsecret" },
   "postgres": { "user": "ont", "dbname": "ont", "dataDir": "$($pgData -replace '\\', '/')" },
   "java": { "mode": "$javaMode", "home": "$(if ($javaMode -eq 'bundled') { ($javaHome -replace '\\', '/') } else { '' })" },
-  "python": { "mode": "$pyMode", "venv": "$($venvDir -replace '\\', '/')" },
+  "python": { "mode": "$pyMode", "exe": "$($pythonExe -replace '\\', '/')", "venv": "$(if ($pyMode -eq 'embedded') { '' } else { ($venvDir -replace '\\', '/') })" },
   "installedAt": "$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')"
 }
 "@

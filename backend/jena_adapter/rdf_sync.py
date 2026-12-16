@@ -33,8 +33,13 @@ _TIMEOUT = 30  # 秒
 _RESERVED_KEYS = {"id", "_source"}
 
 
-def graph_uri_for(ontology_id: str) -> str:
-    """本体在 Fuseki 中的命名图标识。"""
+def graph_uri_for(ontology_id: str, project_id: str | None = None) -> str:
+    """本体在 Fuseki 中的命名图标识（与 client.graph_uri_for 同步维护）。
+
+    P3：项目隔离 ``urn:ontology:{pid}:{oid}``；不传 project_id → 旧格式（迁移回退）。
+    """
+    if project_id:
+        return f"urn:ontology:{project_id}:{ontology_id}"
     return f"urn:ontology:{ontology_id}"
 
 
@@ -134,9 +139,10 @@ def sync_ontology(project_id: str, ontology_id: str) -> dict:
     local_path = write_local_ttl(ontology_id, g.serialize(format="turtle"),
                                  project_id=project_id)
     if _is_reachable():
-        _replace_named_graph(graph_uri_for(ontology_id), g.serialize(format="nt"))
+        # P3：写入项目隔离命名图（带 pid）
+        _replace_named_graph(graph_uri_for(ontology_id, project_id), g.serialize(format="nt"))
         result: dict = {"mode": "dual", "dataset": get_settings().jena_dataset,
-                        "graph": graph_uri_for(ontology_id), "local_path": local_path}
+                        "graph": graph_uri_for(ontology_id, project_id), "local_path": local_path}
         logger.info("rdf_sync dual ontology_id=%s project_id=%s triples=%d instances=%d",
                     ontology_id, project_id, len(g), len(instances))
     else:
@@ -165,7 +171,7 @@ def sync_instance(project_id: str, ontology_id: str, instance_id: str,
     if not rec:
         raise ValueError(f"本体不存在: {ontology_id}")
     subject = f"http://ontology.local/inst_{instance_id}"
-    graph_uri = graph_uri_for(ontology_id)
+    graph_uri = graph_uri_for(ontology_id, project_id)  # P3：项目隔离命名图
 
     if not _is_reachable():
         result = sync_ontology(project_id, ontology_id)
@@ -206,9 +212,13 @@ def delete_ontology(project_id: str, ontology_id: str) -> dict:
     - 不可达：删除本地 data/projects/<pid>/ontology_<oid>.ttl。
     """
     if _is_reachable():
+        # P3：新（带 pid）＋旧（迁移期残留）两个命名图都清空，防止幽灵三元组
         settings = get_settings()
         url = f"{settings.jena_base_url.rstrip('/')}/{settings.jena_dataset}/update"
-        update = f"DELETE WHERE {{ GRAPH <{graph_uri_for(ontology_id)}> {{ ?s ?p ?o . }} }}"
+        new_uri = graph_uri_for(ontology_id, project_id)
+        old_uri = graph_uri_for(ontology_id)
+        update = (f"DELETE WHERE {{ GRAPH <{new_uri}> {{ ?s ?p ?o . }} }} ;\n"
+                  f"DELETE WHERE {{ GRAPH <{old_uri}> {{ ?s ?p ?o . }} }}")
         req = urllib.request.Request(
             url, data=update.encode("utf-8"), method="POST",
             headers={"Content-Type": "application/sparql-update"},
@@ -216,7 +226,7 @@ def delete_ontology(project_id: str, ontology_id: str) -> dict:
         with urllib.request.urlopen(req, timeout=_TIMEOUT) as resp:
             if resp.status >= 400:
                 raise RuntimeError(f"Fuseki update 失败 status={resp.status}")
-        result: dict = {"mode": REMOTE_MODE, "graph": graph_uri_for(ontology_id)}
+        result: dict = {"mode": REMOTE_MODE, "graph": new_uri}
     else:
         settings = get_settings()
         base = os.path.join(settings.data_dir, "projects", project_id) if project_id else settings.data_dir

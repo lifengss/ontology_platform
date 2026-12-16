@@ -482,6 +482,31 @@ class CapabilityService:
                 return True
             return (r.get("ontology_id") or cap_ontology_id) == cap_ontology_id
 
+        # HF-14①：值级别名归一化映射表（数据字典接入执行链）。每次执行重建（字典变更
+        # 即时生效，不触发能力版本变更）；字典为空/无含别名词条 → 空表，do_lookup 行为
+        # 与接入前完全一致（向后兼容，87 项硬基准等既有回归不受影响）。
+        # 职责边界：仅"值级别名（查找替换）"进字典，"计算口径"留在表达式（HF-14 §4）。
+        try:
+            import dictionary as _dict_svc
+            alias_map = _dict_svc.value_alias_map(self.project_id)
+        except Exception as e:  # noqa: BLE001 —— 字典层故障永不阻断执行（退化为无归一化）
+            logger.warning("HF-14 值级别名映射表构建失败（退化为不归一化）: %s", e)
+            alias_map = {}
+
+        def _norm_dims(otype: str, d: dict[str, Any]) -> tuple[dict[str, Any], Optional[dict[str, Any]]]:
+            """lookup 维度值逐键过字典别名归一化（取维度值之后、_match 之前）。
+            命中返回 (归一化后 dims, {attr: {alias, canonical}})；miss 原样返回。"""
+            if not alias_map or not isinstance(d, dict) or not d:
+                return d, None
+            nd, hits, changed = dict(d), {}, False
+            for k, v in d.items():
+                eff, hit = _dict_svc.normalize_dimension_value(alias_map, otype, k, v)
+                if hit is not None:
+                    nd[k] = eff
+                    hits[k] = hit
+                    changed = True
+            return (nd, hits) if changed else (d, None)
+
         def do_lookup(otype: str, dims: dict[str, Any], attr: Optional[str],
                       tr: TraceCollector, mode: str = "strict",
                       order_by: Optional[str] = None, descending: bool = False,
@@ -538,14 +563,15 @@ class CapabilityService:
                 return v
 
             def _record(matched: list, d: dict[str, Any], rule: str,
-                        total_matches: int | None = None) -> Any:
+                        total_matches: int | None = None,
+                        norm_hits: Optional[dict[str, Any]] = None) -> Any:
                 values = []
                 count = len(matched) if total_matches is None else total_matches
                 for irec, iinst in matched:
                     value = _fed_value(irec, iinst, attr) if attr else iinst
                     code = iinst.get("attr_baseline_code") or iinst.get("attr_code") \
                         or iinst.get("attr_product_code") or irec.get("id")
-                    tr.lookups.append({
+                    rec_entry = {
                         "object_type": otype,
                         "dims": d,
                         "attr": attr,
@@ -555,26 +581,35 @@ class CapabilityService:
                         # HF-03 兼容追加，不改动既有 6 字段
                         "matched_count": count,
                         "selection_rule": rule,
-                    })
+                    }
+                    # HF-14①：字典别名归一化命中时留痕（验收 1——trace 体现归一化命中；
+                    # dims 保持提交原值，归一化明细单列，不改动既有字段）
+                    if norm_hits:
+                        rec_entry["dims_normalized"] = norm_hits
+                    tr.lookups.append(rec_entry)
                     values.append(value)
                 return values if mode == "all" else values[0]
 
             if mode == "coalesce":
                 # 按 dims 列表依次尝试；某组多命中仍报歧义（不静默取错值），全未命中显式报错。
-                for idx, d in enumerate(dims_list or []):
-                    matched = _match(d)
+                # HF-14①：每组维度值同样过字典别名归一化。
+                for idx, d0 in enumerate(dims_list or []):
+                    d_eff, nh = _norm_dims(otype, d0)
+                    matched = _match(d_eff)
                     if len(matched) == 1:
-                        return _record(matched, d, f"coalesce:{idx}")
+                        return _record(matched, d0, f"coalesce:{idx}", norm_hits=nh)
                     if len(matched) > 1:
                         raise ExprError("LOOKUP_AMBIGUOUS",
                                         f"coalesce_lookup {otype} 第 {idx + 1} 组维度命中 {len(matched)} 条", None)
                 raise ExprError("LOOKUP_NOT_FOUND",
                                 f"coalesce_lookup {otype} 所有 {len(dims_list or [])} 组维度均 0 命中", None)
 
-            matched = _match(dims)
+            # HF-14①：维度值先过字典别名归一化（miss 原样，行为不变），再进匹配。
+            dims_eff, norm_hits = _norm_dims(otype, dims)
+            matched = _match(dims_eff)
             if mode == "all":
                 # 红线：0 命中是合法的「未装配/无分组」状态，聚合时不得判为 lookup 失败。
-                return _record(matched, dims, "all") if matched else []
+                return _record(matched, dims, "all", norm_hits=norm_hits) if matched else []
             if not matched:
                 raise ExprError("LOOKUP_NOT_FOUND",
                                 f"lookup {otype} 维度 {dims} 0 命中（NOT_FOUND）", None)
@@ -601,8 +636,9 @@ class CapabilityService:
                 total_matches = len(matched)
                 matched.sort(key=_sort_key, reverse=bool(descending))
                 rule = f"first:{order_by or 'record_id'}:{'desc' if descending else 'asc'}"
-                return _record(matched[:1], dims, rule, total_matches=total_matches)
-            return _record(matched, dims, "strict")
+                return _record(matched[:1], dims, rule, total_matches=total_matches,
+                               norm_hits=norm_hits)
+            return _record(matched, dims, "strict", norm_hits=norm_hits)
 
         def do_ref(name: str, version: Optional[str]) -> Any:
             lock = (rec.get("ref_locks") or {}).get(name)

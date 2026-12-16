@@ -29,9 +29,21 @@ UninstPage instfiles
 
 Section -install
   SectionIn RO
-  ; ARP entry -> native 64-bit Uninstall hive (visible in Windows 11 Settings)
+  ; 2026-11-23 update/patch mode: detect an existing install and branch the messaging.
+  ; File /r OVERLAYS program files (backend/frontend/scripts/docs) without deleting
+  ; anything - user data (backend\data, auth accounts) is NOT part of the payload and
+  ; survives; deps are skipped by markers inside install-deps.ps1; ports are reused
+  ; from the existing runtime-config.json. So an existing install gets an in-place
+  ; update, a fresh dir gets a full install.
   SetRegView 64
   SetOutPath "$INSTDIR"
+  StrCpy $R8 "fresh"
+  IfFileExists "$INSTDIR\scripts\runtime-config.json" 0 +2
+    StrCpy $R8 "upgrade"
+  ; update mode: stop running services best-effort BEFORE overlaying program files
+  ; (running uvicorn/java/postgres would lock files and break the overlay)
+  StrCmp $R8 "upgrade" 0 +2
+  ExecWait 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\scripts\stop-services.ps1" -InstallDir "$INSTDIR"'
   File /r "payload\*.*"
 
   WriteUninstaller "$INSTDIR\Uninstall.exe"
@@ -52,7 +64,12 @@ Section -install
   WriteRegStr HKLM "${UNINST_KEY}" "InstallDir" "$INSTDIR"
   SetRegView 64
 
+  StrCmp $R8 "upgrade" .upgradeMsg
   MessageBox MB_OK "Platform files have been deployed to the target directory.$\r$\nNext: auto port detection/re-assignment and dependency provisioning (JDK / Python / Postgres / Neo4j).$\r$\nThis may take 3-10 minutes. NOTE: this installer window will APPEAR FROZEN while the$\r$\nblack command console runs - that is normal, watch the console for progress.$\r$\nIf it hangs for more than ~10 minutes you may close the console window and check the log.$\r$\nLog: <install dir>\logs\install.log"
+  Goto .msgDone
+.upgradeMsg:
+  MessageBox MB_OK "Existing installation detected - UPDATE mode.$\r$\n$\r$\nProgram files (backend / frontend / scripts / docs) have been updated in place.$\r$\nYour data is preserved: business data (backend\data), login accounts, database$\r$\nfiles and ports from the previous install are all kept (dependencies already$\r$\nprovisioned are skipped, so this pass is fast).$\r$\n$\r$\nNOTE: this installer window will APPEAR FROZEN while the black command console$\r$\nruns - that is normal. Stop the platform services before updating if possible$\r$\n(stop-platform.bat), then start them again after the update.$\r$\nLog: <install dir>\logs\install.log"
+.msgDone:
 
   ; Launch via post-install.bat (2026-10-30 field report: inline powershell command
   ; line flashes and closes with no visible error when the script fails; the bat
@@ -75,7 +92,11 @@ Section -install
   MessageBox MB_ICONSTOP "Install configuration did NOT finish (no result reported - the console window may have been closed, or the script crashed).$\r$\nSee log: <install dir>\logs\install.log$\r$\nRetry: close any leftover console/installer processes, then re-run$\r$\n<install dir>\scripts\install-deps.ps1 as admin. Or uninstall first (<install dir>\Uninstall.exe)$\r$\nand run this setup again."
   Goto .installEnd
 .depOk:
+  StrCmp $R8 "upgrade" .upgradeDone
   MessageBox MB_ICONINFORMATION "Installation completed.$\r$\n$\r$\nDefault login account: admin$\r$\nInitial password: 123456a?$\r$\nA password change is FORCED at first login (old password expires immediately).$\r$\n$\r$\nNote: ports may have been re-assigned automatically if defaults were busy.$\r$\nEntry URLs: see <install dir>\scripts\runtime-config.json$\r$\nStart/Stop: desktop shortcuts (Chinese names) or start-platform.bat / stop-platform.bat"
+  Goto .installEnd
+.upgradeDone:
+  MessageBox MB_ICONINFORMATION "Update completed.$\r$\n$\r$\nProgram files were updated in place; your data, accounts and ports are unchanged.$\r$\nEntry URLs: see <install dir>\scripts\runtime-config.json$\r$\nStart the platform with the desktop shortcuts or start-platform.bat."
 .installEnd:
 SectionEnd
 

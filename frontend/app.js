@@ -1,6 +1,15 @@
 // 开发/测试钩子：URL 追加 ?api=http://host:port 可显式指定后端基址（如独立冒烟沙箱）；缺省走原逻辑
 const _apiOverride = new URLSearchParams(location.search).get('api');
-const API_BASE = _apiOverride || ((location.hostname === 'localhost' && location.port === '8000') ? '' : 'http://localhost:8000');
+// API 基址推导（2026-11-20 修复远程部署 Failed to fetch）：
+// - 本机开发（localhost）→ http://localhost:8000（原行为不变）
+// - 后端与前端同源（如经 8000 端口直接打开页面）→ 相对路径（原行为不变）
+// - 远程访问（如 http://10.49.32.253:8123）→ 同主机 :8000。
+//   原逻辑恒指 localhost:8000，远端浏览器会在【用户自己电脑】上找后端 → 连接拒绝 → Failed to fetch。
+const API_BASE = _apiOverride
+  || ((location.hostname === 'localhost' && location.port === '8000') ? ''
+      : (location.hostname === 'localhost'
+          ? 'http://localhost:8000'
+          : `${location.protocol}//${location.hostname}:8000`));
 const $ = id => document.getElementById(id);
 let state = {
   ontologies: [], candidates: [], graphTab: 'schema',
@@ -219,9 +228,22 @@ function allDepartments() {
 function renderDepartmentSelector() {
   const sel = $('departmentSelect');
   if (!sel) return;
+  // HF-15：部门是服务端隔离边界（非 admin 仅见本部门项目）。前端同口径收口：
+  // 非 admin 且有部门的用户不再提供「全部部门」选项（防止误以为能跨部门切换；
+  // 服务端列表本就只返回本部门项目，跨部门项目即使选中也是空集）。
+  const me = _meUser();
+  const isAdminUser = !me || me.role === 'admin';
+  const myDept = (me?.department || '').trim();
+  const lockedToDept = !isAdminUser && myDept;
+  if (lockedToDept && _currentDepartment() !== myDept) {
+    localStorage.setItem('op_currentDepartment', myDept);
+  }
   const current = _currentDepartment();
-  sel.innerHTML = '<option value="">全部部门</option>' +
-    allDepartments().map(d => '<option value="' + esc(d) + '" ' + (d === current ? 'selected' : '') + '>' + esc(d) + '</option>').join('');
+  const opts = [];
+  if (!lockedToDept) opts.push('<option value="">全部部门</option>');
+  opts.push(...allDepartments().map(d =>
+    '<option value="' + esc(d) + '" ' + (d === current ? 'selected' : '') + '>' + esc(d) + '</option>'));
+  sel.innerHTML = opts.join('');
 }
 
 // 部门筛选生效：当前项目不属于所选部门时自动切到该部门第一个项目
@@ -262,6 +284,7 @@ async function loadProjects() {
         || state.projects[0];
       localStorage.setItem('op_currentProject', state.currentProject.id);
     }
+    applyProjectRoleGate(); // V2 P2-3：boot 路径设置 currentProject 后应用项目角色门控
     renderDepartmentSelector();
     await applyDepartmentFilter();
   } catch (e) { toast('加载项目失败: ' + e.message, 'err'); }
@@ -295,6 +318,7 @@ async function setProject(id) {
   state.currentProject = p;
   localStorage.setItem('op_currentProject', id);
   renderProjectSelector();
+  applyProjectRoleGate(); // V2 P2-3：项目内角色门控随切项目生效
   state.currentOntology = null;
   // 清空 ontology 选择器，避免旧项目选中的本体 ID 残留到新项目
   ['ingestOntology', 'graphOntology', 'inferOntology'].forEach(selId => {
@@ -499,7 +523,7 @@ function renderProjects() {
   if (!tb) return;
   if (!items.length) {
     // GAP-08：空态给新手引导入口
-    tb.innerHTML = '<tr><td colspan="10" class="p-3 text-center text-slate-500">暂无项目 — <button class="btn secondary" style="padding:2px 8px;font-size:12px" type="button" onclick="showOnboardingWizard(true)">查看新手引导</button> 或点上方「＋ 新建项目」，也可 <button class="btn secondary" style="padding:2px 8px;font-size:12px" type="button" onclick="createSeedProject()">一键创建示例项目</button></td></tr>';
+    tb.innerHTML = '<tr><td colspan="11" class="p-3 text-center text-slate-500">暂无项目 — <button class="btn secondary" style="padding:2px 8px;font-size:12px" type="button" onclick="showOnboardingWizard(true)">查看新手引导</button> 或点上方「＋ 新建项目」，也可 <button class="btn secondary" style="padding:2px 8px;font-size:12px" type="button" onclick="createSeedProject()">一键创建示例项目</button></td></tr>';
     return;
   }
   tb.innerHTML = items.map(p => {
@@ -508,26 +532,153 @@ function renderProjects() {
     const stats = p.stats || {};
     const badge = archived ? '<span class="badge draft">已归档</span>' : '<span class="badge active">进行中</span>';
     const isDefault = p.id === 'default' || p.id === '_shared';
-    const acts = ['<button class="btn secondary" style="padding:2px 8px;font-size:12px" onclick="enterProject(\'' + p.id + '\')">进入</button>'];
-    if (!isDefault) {
-      if (!archived && !(stats.ontology_count > 0)) acts.push('<button class="btn secondary" style="padding:2px 8px;font-size:12px" onclick="seedProjectExample(\'' + p.id + '\')">填充示例</button>');
-      if (archived) acts.push('<button class="btn secondary" style="padding:2px 8px;font-size:12px" onclick="restoreProject(\'' + p.id + '\', \'' + escAttr(p.name) + '\')">恢复</button>');
-      else acts.push('<button class="btn secondary" style="padding:2px 8px;font-size:12px" onclick="archiveProject(\'' + p.id + '\', \'' + escAttr(p.name) + '\')">归档</button>');
-      acts.push('<button class="btn danger" style="padding:2px 8px;font-size:12px" onclick="deleteProjectRow(\'' + p.id + '\', \'' + escAttr(p.name) + '\')">删除</button>');
+    // V2 my_role 按钮矩阵：viewer=只读进入 / editor=可建模（填充示例）/ project_admin=全权（归档/恢复/删除/成员管理）
+    const rank = ({ viewer: 1, editor: 2, project_admin: 3 }[p.my_role] || 0);
+    const isAdmin = !isDefault && rank >= 3;
+    const isEditor = !isDefault && rank >= 2;
+    const btn = (cls, label, onclick) => '<button class="btn ' + cls + '" style="padding:2px 8px;font-size:12px" onclick="' + onclick + '">' + label + '</button>';
+    const acts = [btn('secondary', '进入', "enterProject('" + p.id + "')")];
+    if (isEditor && !archived && !(stats.ontology_count > 0)) acts.push(btn('secondary', '填充示例', "seedProjectExample('" + p.id + "')"));
+    if (isAdmin) {
+      if (archived) acts.push(btn('secondary', '恢复', "restoreProject('" + p.id + "', '" + escAttr(p.name) + "')"));
+      else acts.push(btn('secondary', '归档', "archiveProject('" + p.id + "', '" + escAttr(p.name) + "')"));
+      if (!archived) acts.push(btn('secondary', '管理', "toggleProjectManage('" + p.id + "')"));
+      acts.push(btn('danger', '删除', "deleteProjectRow('" + p.id + "', '" + escAttr(p.name) + "')"));
     }
     return '<tr class="border-b border-slate-700/40 hover:bg-slate-800/30">' +
       '<td class="p-2">' + esc(p.name) + (p.description ? '<div class="text-xs text-slate-500">' + esc(p.description) + '</div>' : '') + '</td>' +
       '<td class="p-2 font-mono text-xs text-slate-500 whitespace-nowrap">' + esc(p.id.slice(0, 8)) + '…' + copyIcon(p.id, '项目ID') + '</td>' +
       '<td class="p-2"><input class="bg-transparent border border-slate-700/60 rounded px-1 py-0.5 text-xs text-slate-300 w-24 focus:border-blue-500/60 focus:outline-none" value="' + esc(departmentOf(p)) + '" title="所属部门（点击修改）" onchange="saveProjectDepartment(\'' + p.id + '\', this.value)" /></td>' +
       '<td class="p-2">' + badge + '</td>' +
+      '<td class="p-2">' + projectVisBadge(p) + '</td>' +
       '<td class="p-2">' + (stats.ontology_count != null ? stats.ontology_count : '-') + '</td>' +
       '<td class="p-2">' + (stats.instance_count != null ? stats.instance_count : '-') + '</td>' +
       '<td class="p-2">' + (p.mcp_published ? '<span class="text-emerald-400">● 在线</span>' : '<span class="text-slate-500">未发布</span>') + '</td>' +
       '<td class="p-2 text-xs text-slate-400">' + fmtSize(stats.data_size) + (stats.size_kind === 'archive' ? '（压缩）' : '') + '</td>' +
       '<td class="p-2 text-xs text-slate-400 whitespace-nowrap">' + (p.created_at ? new Date(p.created_at).toLocaleDateString() : '-') + '</td>' +
       '<td class="p-2 whitespace-nowrap">' + acts.join(' ') + '</td>' +
-      '</tr>';
+      '</tr>' + (isAdmin ? renderProjectManageRow(p) : '');
   }).join('');
+}
+
+// —— V2 项目可见性 / 成员管理（方案 §P2 前端：可见性表单 + 成员面板 + my_role 按钮矩阵）——
+const PROJECT_VIS_LABELS = { private: '私有', department: '部门', company: '全员' };
+const PROJECT_ROLE_LABELS = { project_admin: '管理员', editor: '编辑', viewer: '查看' };
+
+function projectVisBadge(p) {
+  const vis = p.visibility || 'legacy';
+  if (!p.visibility_confirmed) {
+    return '<span class="badge draft" title="旧项目未确认可见性，按部门口径双跑">旧项目(未确认)</span>';
+  }
+  const cls = vis === 'company' ? 'active' : (vis === 'department' ? 'shared' : 'draft');
+  const tip = { private: '仅成员可见（owner=管理员）', department: '本部门全员可见，读写按项目内角色', company: '全平台全员只读' }[vis] || '';
+  return '<span class="badge ' + cls + '" title="' + esc(tip) + '">' + esc(PROJECT_VIS_LABELS[vis] || vis) + '</span>';
+}
+
+function renderProjectManageRow(p) {
+  const id = p.id;
+  const vis = p.visibility || 'private';
+  const isPrivate = p.visibility_confirmed && vis === 'private';
+  const members = p.members || [];
+  const owner = p.owner || p.created_by || '';
+  const btn2 = (cls, label, onclick) => '<button class="btn ' + cls + '" style="padding:2px 8px;font-size:12px" onclick="' + onclick + '">' + label + '</button>';
+  const memberRows = members.map(m => {
+    const u = (typeof m === 'string') ? m : (m.user || '');
+    const r = (typeof m === 'object' && m) ? (m.role || 'viewer') : 'viewer';
+    const by = (typeof m === 'object' && m) ? (m.added_by || '') : '';
+    const at = (typeof m === 'object' && m) ? (m.added_at || '') : '';
+    const meta = [by, at ? new Date(at).toLocaleDateString() : ''].filter(Boolean).join(' · ');
+    return '<div class="flex items-center gap-2">' +
+      '<span class="font-mono text-slate-200">' + esc(u) +
+      (u === owner ? ' <span class="text-amber-300">★owner</span>' : '') + '</span>' +
+      '<span class="badge draft">' + esc(PROJECT_ROLE_LABELS[r] || r) + '</span>' +
+      (meta ? '<span class="text-slate-500 text-xs">' + esc(meta) + '</span>' : '') +
+      (u !== owner ? btn2('danger', '移除', "removeProjectMember('" + id + "','" + escAttr(u) + "')") : '') + '</div>';
+  }).join('');
+  const deptVal = (p.department && p.department !== DEPARTMENT_DEFAULT) ? escAttr(p.department) : '';
+  return '<tr id="manageRow_' + id + '" class="hidden">' +
+    '<td colspan="11" class="p-2 bg-slate-900/50 border-b border-slate-700/40">' +
+    '<div class="text-xs text-slate-300 font-medium mb-2">项目管理 · ' + esc(p.name) +
+    ' <span class="text-slate-500 font-normal">（我的角色：' + esc(PROJECT_ROLE_LABELS[p.my_role] || p.my_role || '—') + '）</span></div>' +
+    '<div class="flex items-center gap-2 flex-wrap mb-2"><span class="text-slate-400">可见性</span>' +
+    '<select id="pmVis_' + id + '" class="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs">' +
+    '<option value="private"' + (vis === 'private' ? ' selected' : '') + '>私有（仅成员）</option>' +
+    '<option value="department"' + (vis === 'department' ? ' selected' : '') + '>部门</option>' +
+    '<option value="company"' + (vis === 'company' ? ' selected' : '') + '>全员（只读）</option></select>' +
+    '<input id="pmDept_' + id + '" class="w-40 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs" placeholder="部门（部门级必填且非默认）" value="' + deptVal + '" />' +
+    btn2('secondary', '保存可见性', "saveProjectVisibility('" + id + "')") + '</div>' +
+    (isPrivate ? (
+      '<div class="text-slate-400 mb-1">成员名单（仅私有项目可显式指派）</div>' +
+      '<div class="space-y-1 mb-2 max-h-40 overflow-auto pr-1">' + (memberRows || '<div class="text-slate-600">暂无成员（owner 外）</div>') + '</div>' +
+      '<div class="flex items-center gap-2 flex-wrap mb-2">' +
+      '<input id="pmNewUser_' + id + '" class="w-36 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs" placeholder="用户名" />' +
+      '<select id="pmNewRole_' + id + '" class="bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs">' +
+      '<option value="viewer">查看</option><option value="editor" selected>编辑</option><option value="project_admin">管理员</option></select>' +
+      btn2('secondary', '添加成员', "addProjectMember('" + id + "')") + '</div>' +
+      '<div class="flex items-center gap-2 flex-wrap"><span class="text-slate-400">移交 Owner</span>' +
+      '<input id="pmNewOwner_' + id + '" class="w-36 bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs" placeholder="目标用户名（须已存在）" />' +
+      btn2('secondary', '移交（原 owner 降为编辑）', "transferProjectOwner('" + id + "')") + '</div>'
+    ) : '<div class="text-slate-500">创建者（管理员）：' + esc(owner || '—') + '；' +
+      (vis === 'company'
+        ? '全员级=全平台用户自动只读，无添加/移除入口。'
+        : (vis === 'department'
+          ? '部门级=本部门用户可见（读写按项目内角色），范围外用户只读，无添加/移除入口。'
+          : '旧项目未确认可见性，按部门口径双跑中，无添加/移除入口。')) +
+      '需显式成员名单请改回「私有」。</div>') +
+    '</td></tr>';
+}
+
+function toggleProjectManage(id) {
+  const row = $('manageRow_' + id);
+  if (row) row.classList.toggle('hidden');
+}
+
+async function saveProjectVisibility(id) {
+  const vis = ($('pmVis_' + id) && $('pmVis_' + id).value) || 'private';
+  const deptRaw = ($('pmDept_' + id) && $('pmDept_' + id).value || '').trim();
+  if (vis === 'department' && (!deptRaw || deptRaw === DEPARTMENT_DEFAULT)) { toast('部门级项目必须指定非默认部门', 'err'); return; }
+  const body = { visibility: vis };
+  if (vis === 'department' && deptRaw) body.department = deptRaw;
+  try {
+    const j = await api('/api/projects/' + id, { method: 'PATCH', body: JSON.stringify(body), projectId: null, namespace: null });
+    if (j && j.ok === false) { toast(j.error || '保存失败', 'err'); return; }
+    toast('可见性已保存为「' + PROJECT_VIS_LABELS[vis] + '」', 'ok');
+    await afterProjectStateChange();
+  } catch (e) { toast('保存失败: ' + e.message, 'err'); }
+}
+
+async function addProjectMember(id) {
+  const username = (($('pmNewUser_' + id) && $('pmNewUser_' + id).value) || '').trim();
+  const role = ($('pmNewRole_' + id) && $('pmNewRole_' + id).value) || 'viewer';
+  if (!username) { toast('请填写用户名', 'err'); return; }
+  try {
+    const j = await api('/api/projects/' + id + '/members', { method: 'POST', body: JSON.stringify({ username, role }), projectId: null, namespace: null });
+    if (j && j.ok === false) { toast(j.error || '添加失败', 'err'); return; }
+    toast('已添加 ' + username + '（' + PROJECT_ROLE_LABELS[role] + '）', 'ok');
+    await afterProjectStateChange();
+  } catch (e) { toast('添加失败: ' + e.message, 'err'); }
+}
+
+async function removeProjectMember(id, username) {
+  if (!confirm('确认将 ' + username + ' 移出项目？')) return;
+  try {
+    const j = await api('/api/projects/' + id + '/members/' + encodeURIComponent(username), { method: 'DELETE', projectId: null, namespace: null });
+    if (j && j.ok === false) { toast(j.error || '移除失败', 'err'); return; }
+    toast('已移除 ' + username, 'ok');
+    await afterProjectStateChange();
+  } catch (e) { toast('移除失败: ' + e.message, 'err'); }
+}
+
+async function transferProjectOwner(id) {
+  const username = (($('pmNewOwner_' + id) && $('pmNewOwner_' + id).value) || '').trim();
+  if (!username) { toast('请填写目标用户名', 'err'); return; }
+  if (!confirm('确认将项目 Owner 移交给 ' + username + '？（原 owner 降为编辑）')) return;
+  try {
+    const j = await api('/api/projects/' + id + '/owner', { method: 'PATCH', body: JSON.stringify({ username }), projectId: null, namespace: null });
+    if (j && j.ok === false) { toast(j.error || '移交失败', 'err'); return; }
+    toast('Owner 已移交给 ' + username, 'ok');
+    await afterProjectStateChange();
+  } catch (e) { toast('移交失败: ' + e.message, 'err'); }
 }
 
 function toggleProjectForm(show) {
@@ -542,11 +693,17 @@ async function submitNewProject() {
   if (!name) { toast('项目名称不能为空', 'err'); return; }
   const desc = $('newProjectDesc').value.trim();
   const dept = ($('newProjectDepartment') ? $('newProjectDepartment').value : '').trim();
+  const vis = ($('newProjectVisibility') && $('newProjectVisibility').value) || 'private';
+  if (vis === 'department' && (!dept || dept === DEPARTMENT_DEFAULT)) {
+    toast('部门级项目必须填写非默认部门', 'err');
+    return;
+  }
   try {
-    const j = await api('/api/projects', { method: 'POST', body: JSON.stringify({ name, description: desc, department: dept || undefined }), projectId: null, namespace: null });
+    const j = await api('/api/projects', { method: 'POST', body: JSON.stringify({ name, description: desc, department: dept || undefined, visibility: vis }), projectId: null, namespace: null });
     $('newProjectName').value = '';
     $('newProjectDesc').value = '';
     if ($('newProjectDepartment')) $('newProjectDepartment').value = '';
+    if ($('newProjectVisibility')) $('newProjectVisibility').value = 'private';
     toggleProjectForm(false);
     toast('项目「' + name + '」已创建', 'ok');
     // 若新项目部门与当前筛选不一致，同步筛选器，避免新项目在下拉中“消失”
@@ -2915,6 +3072,57 @@ async function exportOntology() {
   }
 }
 
+// 2026-11-23：完整模型包导出（本体 JSON 全字段 + TTL + 数据字典 + 能力 + 命名空间）。
+// 配套 import-bundle 导入，可在其他实例/项目保真复现本体模型。
+async function exportBundle() {
+  if (!state.currentOntology) return;
+  try {
+    const j = await api('/api/ontologies/' + state.currentOntology.id + '/export-bundle', { method: 'POST' });
+    const blob = new Blob([j.data.content], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = j.data.filename || 'ontology.modelbundle.json';
+    a.click();
+    toast('模型包已导出（含 TTL、数据字典、能力等，可在其他项目导入复现）', 'ok');
+  } catch (e) {
+    toast('导出失败: ' + e.message, 'err');
+  }
+}
+
+// 2026-11-23：导入入口 —— .ttl 走互通导入（OWL/SHACL 反向解析， cardinality 等
+// TTL 未编码字段按默认回退）；.json（模型包）走保真导入（含字典/能力/命名空间）。
+async function onImportModelFile(input) {
+  const file = input.files && input.files[0];
+  if (!file) return;
+  try {
+    const fd = new FormData();
+    fd.append('file', file, file.name);
+    const isTtl = file.name.toLowerCase().endsWith('.ttl');
+    const j = await api(isTtl ? '/api/ontologies/import-ttl' : '/api/ontologies/import-bundle',
+      { method: 'POST', body: fd });
+    const d = j.data;
+    const nObj = (d.ontology.objects || []).length;
+    let msg = `导入成功：「${d.ontology.name}」（${nObj} 个对象，草稿态）`;
+    if (isTtl) {
+      const warns = d.warnings || [];
+      if (warns.length) msg += `；解析提示 ${warns.length} 条：` + warns.slice(0, 3).join('；');
+    } else {
+      msg += `；字典 ${d.imported.dictionaryTerms} 条 / 能力 ${d.imported.capabilities} 个 / 命名空间 ${d.imported.namespaces} 个` +
+        (d.skipped.dictionaryTerms + d.skipped.capabilities + d.skipped.namespaces > 0
+          ? `（跳过已存在 ${d.skipped.dictionaryTerms + d.skipped.capabilities + d.skipped.namespaces} 项）` : '');
+    }
+    toast(msg, 'ok');
+    await loadOntologies();
+    // 列表为 div + selectOntology(obj) 模式（非 select），直接选中新导入本体并切到建模页
+    const created = state.ontologies.find(x => x.id === d.ontology.id);
+    if (created) { selectOntology(created); }
+  } catch (e) {
+    toast('导入失败: ' + e.message, 'err');
+  } finally {
+    input.value = '';
+  }
+}
+
 function viewGraph() {
   if (!state.currentOntology) return;
   switchTab('graph');
@@ -3110,6 +3318,42 @@ function selectIngestObject(obj) {
   if (!$('ingestRecords').dataset.touched && getIngestSourceKind() === 'field_map') {
     $('ingestRecords').value = buildExampleRecords(obj);
   }
+  loadIngestTpls();
+}
+
+// ---- HF-14②：映射模板套用（导入审批通过后自动沉淀的 field_map 资产） ----
+async function loadIngestTpls() {
+  const sel = $('ingestTplSelect');
+  if (!sel) return;
+  try {
+    const j = await api('/api/ingest/mapping-templates');
+    state.ingestTpls = j.data.items || [];
+  } catch (e) { state.ingestTpls = []; }
+  const objId = state.selectedIngestObject?.id || '';
+  const ontId = $('ingestOntology')?.value || '';
+  // 排序：当前对象优先，其次按使用次数
+  const tpls = (state.ingestTpls || []).slice().sort((a, b) => {
+    const am = (a.object_type === objId && (!ontId || a.ontology_id === ontId)) ? 0 : 1;
+    const bm = (b.object_type === objId && (!ontId || b.ontology_id === ontId)) ? 0 : 1;
+    return am - bm || (b.use_count || 0) - (a.use_count || 0);
+  });
+  sel.innerHTML = '<option value="">— 不套用 —</option>' + tpls.map(t =>
+    '<option value="' + esc(t.id) + '">' +
+    esc((t.source_ref || t.id.slice(0, 8)) + ' → ' + (t.object_type || '-') +
+        ' · ' + Object.keys(t.field_map || {}).length + ' 字段' +
+        (t.use_count ? ' · 已用 ' + t.use_count + ' 次' : '')) +
+    '</option>').join('');
+}
+
+function applyIngestTemplate() {
+  const sel = $('ingestTplSelect');
+  const tpl = (state.ingestTpls || []).find(t => t.id === (sel?.value || ''));
+  if (!tpl) return;
+  const input = $('ingestFieldMap');
+  input.value = JSON.stringify(tpl.field_map);
+  input.dataset.touched = '1';
+  toast('已套用映射模板「' + (tpl.source_ref || tpl.id.slice(0, 8)) + '」（' +
+        Object.keys(tpl.field_map).length + ' 个字段映射），可直接 Preview 或随文件上传生效', 'ok');
 }
 
 async function uploadIngestFile() {
@@ -3121,6 +3365,9 @@ async function uploadIngestFile() {
   if (!fileInput.files || !fileInput.files[0]) return toast('请选择 Excel 或 CSV 文件', 'info');
   const formData = new FormData();
   formData.append('file', fileInput.files[0]);
+  // HF-14②：套用映射模板——选中的模板 field_map 显式覆盖自动匹配（与手填 field_map 同通道）
+  const tpl = (state.ingestTpls || []).find(t => t.id === ($('ingestTplSelect')?.value || ''));
+  if (tpl) formData.append('field_map', JSON.stringify(tpl.field_map));
   try {
     const j = await api('/api/ingest/upload?ontology_id=' + encodeURIComponent(ontologyId) + '&object_type=' + encodeURIComponent(objectType), {
       method: 'POST',
@@ -3128,7 +3375,7 @@ async function uploadIngestFile() {
     });
     const list = j.data.candidates || [j.data];
     const total = j.data.total || list.length;
-    toast('已为「' + (state.selectedIngestObject.name || objectType) + '」生成 ' + total + ' 个候选，共 ' + list.reduce((s, c) => s + (c.instances || []).length, 0) + ' 条实例，请在下方候选审核区确认后入库', 'ok');
+    toast('已为「' + (state.selectedIngestObject.name || objectType) + '」生成 ' + total + ' 个候选，共 ' + list.reduce((s, c) => s + (c.instances || []).length, 0) + ' 条实例' + (tpl ? '（已套用映射模板）' : '') + '，请在下方候选审核区确认后入库', 'ok');
     fileInput.value = '';
     loadCandidates();
   } catch (e) {
@@ -6035,53 +6282,104 @@ async function runImpactInference() {
   }
 }
 
-// ---- LLM 设置 ----
+// ---- LLM 设置（用户级双层：我的 LLM / 平台默认） ----
+let llmScope = 'user'; // 当前编辑的作用域
+let llmData = null;    // 最近一次 /api/llm/settings 的 data（effective/mine/platform/is_admin）
+
+function _llmScopeKeyStatusText(source, usingPlatform) {
+  if (source === 'user') return '已配置（我的）';
+  if (source === 'env') return '已配置（环境变量）';
+  if (source === 'file') return '已配置（平台默认文件）';
+  if (source === 'openai_env') return '已配置（OpenAI 环境变量）';
+  if (source === 'openai_file') return '已配置（OpenAI 平台文件）';
+  if (usingPlatform) return '未配置（跟随平台默认）';
+  return '未配置';
+}
+
+function switchLlmScope(scope) {
+  if (scope === 'platform' && !(llmData && llmData.is_admin)) return;
+  llmScope = scope;
+  $('llmScopeUser').classList.toggle('active', scope === 'user');
+  $('llmScopePlatform').classList.toggle('active', scope === 'platform');
+  const hint = $('llmScopeHint');
+  if (scope === 'platform') {
+    hint.textContent = '平台默认对所有用户生效；未单独配置「我的 LLM」的用户会使用这里。修改需要管理员权限。';
+  } else {
+    hint.textContent = '仅对你本人生效，优先于平台默认；留空/未填的字段自动回退到平台默认。';
+  }
+  loadLLMSettings();
+}
+
 async function loadLLMSettings() {
   try {
     const [settingsRes, envRes] = await Promise.all([
       api('/api/llm/settings', { projectId: null }),
       api('/api/llm/env-hints', { projectId: null })
     ]);
-    const s = settingsRes.data || {};
+    llmData = settingsRes.data || {};
     const env = envRes.data || {};
-    state.llmSettings = s;
-    $('llmProvider').value = s.provider || 'openai_compatible';
-    $('llmModel').value = s.model || '';
-    $('llmTemperature').value = s.temperature ?? 0.2;
-    $('llmTimeout').value = s.timeout ?? 120;
-    $('llmMaxTokens').value = s.max_tokens ?? 4096;
-    $('llmBaseUrl').value = s.base_url || env.LLM_BASE_URL || env.LLM_ENDPOINT || '';
-    $('llmApiKey').value = '';
-    const keyStatus = $('llmKeyStatus');
-    const source = s.api_key_source || 'none';
-    if (source === 'env' || env.LLM_API_KEY) {
-      keyStatus.textContent = '已配置（环境变量）';
-      keyStatus.className = 'text-xs badge active';
-    } else if (source === 'file' || s.api_key_configured) {
-      keyStatus.textContent = '已配置（本地文件）';
-      keyStatus.className = 'text-xs badge active';
-    } else {
-      keyStatus.textContent = '未配置';
-      keyStatus.className = 'text-xs badge draft';
-    }
-    // key 已配置时预填明文到密码框（默认显示 ·······，点眼睛图标显示明文）；
-    // 保存时仅当值确实变化才回传，改其他设置不会误触 key
-    if (keyStatus.textContent.startsWith('已配置')) {
-      try {
-        const rev = await api('/api/llm/settings/reveal', { projectId: null });
-        state.llmKeyLoaded = (rev.data && rev.data.api_key) || '';
-        $('llmApiKey').value = state.llmKeyLoaded;
-      } catch (_) { state.llmKeyLoaded = ''; }
-    } else {
+    state.llmSettings = llmData.effective || {};
+    // admin 才显示「平台默认」切换
+    const bar = $('llmScopePlatform');
+    if (bar) bar.style.display = llmData.is_admin ? '' : 'none';
+    if (llmScope === 'platform' && !llmData.is_admin) llmScope = 'user';
+
+    let src;
+    if (llmScope === 'platform') {
+      src = llmData.platform || { view: {}, prompts: {} };
+      $('llmProvider').value = (src.view && src.view.provider) || 'openai_compatible';
+      $('llmModel').value = (src.view && src.view.model) || '';
+      $('llmTemperature').value = (src.view && src.view.temperature) ?? 0.2;
+      $('llmTimeout').value = (src.view && src.view.timeout) ?? 120;
+      $('llmMaxTokens').value = (src.view && src.view.max_tokens) ?? 4096;
+      $('llmBaseUrl').value = (src.view && src.view.base_url) || env.LLM_BASE_URL || env.LLM_ENDPOINT || '';
+      const keyStatus = $('llmKeyStatus');
+      keyStatus.textContent = src.api_key_configured ? '已配置' : '未配置';
+      keyStatus.className = 'text-xs badge ' + (src.api_key_configured ? 'active' : 'draft');
       state.llmKeyLoaded = '';
+      $('llmApiKey').value = '';
+      if (keyStatus.textContent.startsWith('已配置')) {
+        try {
+          const rev = await api('/api/llm/settings/reveal?scope=platform', { projectId: null });
+          state.llmKeyLoaded = (rev.data && rev.data.api_key) || '';
+          $('llmApiKey').value = state.llmKeyLoaded;
+        } catch (_) { state.llmKeyLoaded = ''; }
+      }
+    } else {
+      src = llmData.effective || {};
+      $('llmProvider').value = src.provider || 'openai_compatible';
+      $('llmModel').value = src.model || '';
+      $('llmTemperature').value = src.temperature ?? 0.2;
+      $('llmTimeout').value = src.timeout ?? 120;
+      $('llmMaxTokens').value = src.max_tokens ?? 4096;
+      $('llmBaseUrl').value = src.base_url || env.LLM_BASE_URL || env.LLM_ENDPOINT || '';
+      const keyStatus = $('llmKeyStatus');
+      const usingPlatform = src.api_key_source !== 'user' && src.api_key_source !== 'none';
+      keyStatus.textContent = _llmScopeKeyStatusText(src.api_key_source, usingPlatform);
+      keyStatus.className = 'text-xs badge ' + (src.api_key_source === 'none' ? 'draft' : 'active');
+      // 只回显「我的」key；跟随平台默认的显示占位提示，不暴露平台 key
+      state.llmKeyLoaded = '';
+      $('llmApiKey').value = '';
+      if (src.api_key_source === 'user') {
+        try {
+          const rev = await api('/api/llm/settings/reveal?scope=user', { projectId: null });
+          state.llmKeyLoaded = (rev.data && rev.data.api_key) || '';
+          $('llmApiKey').value = state.llmKeyLoaded;
+        } catch (_) { state.llmKeyLoaded = ''; }
+      } else if (src.api_key_source !== 'none') {
+        $('llmApiKey').placeholder = '当前跟随平台默认 key；填值即改用我的 key';
+      } else {
+        $('llmApiKey').placeholder = '保持不变表示不修改';
+      }
     }
-    const prompts = s.prompts || {};
+    const prompts = (src && src.prompts) || {};
     $('promptOntologyGeneration').value = prompts.ontology_generation || '';
     $('promptInstanceExtraction').value = prompts.instance_extraction || '';
     $('promptReverseEngineering').value = prompts.reverse_engineering || '';
     $('promptKgConstruction').value = prompts.kg_construction || '';
-    if ($('ingestLlmEndpoint')) $('ingestLlmEndpoint').value = s.base_url || env.LLM_BASE_URL || env.LLM_ENDPOINT || '';
-    if ($('ingestLlmModel')) $('ingestLlmModel').value = s.model || '';
+    const effBase = (llmData.effective && llmData.effective.base_url) || env.LLM_BASE_URL || env.LLM_ENDPOINT || '';
+    if ($('ingestLlmEndpoint')) $('ingestLlmEndpoint').value = effBase;
+    if ($('ingestLlmModel')) $('ingestLlmModel').value = (llmData.effective && llmData.effective.model) || '';
   } catch (e) { toast('加载 LLM 设置失败: ' + e.message, 'err'); }
 }
 
@@ -6098,7 +6396,10 @@ function toggleApiKeyVisibility() {
 }
 
 async function saveLLMSettings() {
+  const keyVal = $('llmApiKey').value.trim();
+  const keyChanged = keyVal && keyVal !== state.llmKeyLoaded;
   const payload = {
+    scope: llmScope,
     provider: $('llmProvider').value,
     model: $('llmModel').value.trim(),
     base_url: $('llmBaseUrl').value.trim(),
@@ -6106,7 +6407,7 @@ async function saveLLMSettings() {
     timeout: parseInt($('llmTimeout').value, 10),
     max_tokens: parseInt($('llmMaxTokens').value, 10),
     // key 仅当用户确实修改过（非空且不同于预填值）才发送；否则 null = 不修改
-    api_key: ($('llmApiKey').value.trim() && $('llmApiKey').value.trim() !== state.llmKeyLoaded) ? $('llmApiKey').value.trim() : null,
+    api_key: keyChanged ? keyVal : null,
     prompts: {
       ontology_generation: $('promptOntologyGeneration').value,
       instance_extraction: $('promptInstanceExtraction').value,
@@ -6116,10 +6417,8 @@ async function saveLLMSettings() {
   };
   try {
     await api('/api/llm/settings', { method: 'PUT', body: JSON.stringify(payload), projectId: null });
-    state.llmSettings.base_url = payload.base_url;
-    state.llmSettings.model = payload.model;
     await loadLLMSettings();
-    toast('LLM 设置已保存', 'ok');
+    toast(llmScope === 'platform' ? '平台默认 LLM 设置已保存' : '我的 LLM 设置已保存', 'ok');
   } catch (e) { toast('保存失败: ' + e.message, 'err'); }
 }
 
@@ -6130,6 +6429,7 @@ async function testLLMConnection() {
   try {
     const keyVal = $('llmApiKey').value.trim();
     const payload = {
+      scope: llmScope,
       base_url: $('llmBaseUrl').value.trim() || undefined,
       model: $('llmModel').value.trim() || undefined,
       // 用户改过 key 时用新值测（否则后端用已保存的旧 key，测的不是要保存的配置）
@@ -6865,6 +7165,89 @@ async function loadDictionary() {
     renderDictFmSources();
     loadDictAudit();
   } catch (e) { console.warn('loadDictionary', e); }
+  loadMappingTemplates();
+}
+
+// ---- HF-14②：映射模板管理（查看 / 编辑 / 删除；套用在导入页） ----
+let dictTpls = [];
+
+async function loadMappingTemplates() {
+  const body = $('dictTplBody');
+  if (!body) return;
+  try {
+    const j = await api('/api/ingest/mapping-templates');
+    dictTpls = j.data.items || [];
+  } catch (e) {
+    dictTpls = [];
+    body.innerHTML = '<div class="text-slate-500">模板加载失败: ' + esc(e.message) + '</div>';
+    return;
+  }
+  renderDictTpls();
+}
+
+function renderDictTpls() {
+  const body = $('dictTplBody');
+  if (!body) return;
+  if (!dictTpls.length) {
+    body.innerHTML = '<div class="text-slate-500">暂无模板。在「导入」页完成一次带字段映射的导入并审批入库后，field_map 会自动沉淀为模板。</div>';
+    return;
+  }
+  body.innerHTML = '<table class="w-full text-xs border-collapse">' +
+    '<thead><tr class="text-slate-400"><th class="border-b border-slate-700 p-1 text-left">来源</th>' +
+    '<th class="border-b border-slate-700 p-1 text-left">对象类型</th>' +
+    '<th class="border-b border-slate-700 p-1 text-left">字段数 / 使用</th>' +
+    '<th class="border-b border-slate-700 p-1 text-left w-28">操作</th></tr></thead><tbody>' +
+    dictTpls.map(t =>
+      '<tr class="border-b border-slate-700/40 hover:bg-slate-800/30 align-top">' +
+      '<td class="p-1.5 font-mono">' + esc(t.source_ref || t.id.slice(0, 8)) + '</td>' +
+      '<td class="p-1.5">' + esc(t.object_type || '-') + '</td>' +
+      '<td class="p-1.5">' + Object.keys(t.field_map || {}).length + ' / ' + (t.use_count || 0) + ' 次</td>' +
+      '<td class="p-1.5 whitespace-nowrap">' +
+        '<button class="btn secondary" style="padding:2px 8px;font-size:12px" onclick="openDictTplEditor(\'' + t.id + '\')">编辑</button> ' +
+        '<button class="btn danger" style="padding:2px 8px;font-size:12px" onclick="deleteDictTpl(\'' + t.id + '\')">删除</button>' +
+      '</td></tr>').join('') + '</tbody></table>';
+}
+
+function openDictTplEditor(tid) {
+  const t = dictTpls.find(x => x.id === tid);
+  const box = $('dictTplEditor');
+  if (!t || !box) return;
+  box.classList.remove('hidden');
+  box.innerHTML =
+    '<div class="text-xs text-slate-400 mb-1">编辑模板：' + esc(t.source_ref || t.id) +
+    ' → ' + esc(t.object_type || '-') + '（JSON 对象：{源表头: 属性id}）</div>' +
+    '<textarea id="dictTplFm" rows="6" class="w-full font-mono text-xs">' +
+    esc(JSON.stringify(t.field_map, null, 2)) + '</textarea>' +
+    '<div class="flex gap-2 mt-2"><button class="btn" style="padding:2px 10px;font-size:12px" onclick="saveDictTpl(\'' + t.id + '\')">保存</button>' +
+    '<button class="btn secondary" style="padding:2px 10px;font-size:12px" onclick="closeDictTplEditor()">取消</button></div>';
+}
+
+function closeDictTplEditor() {
+  const box = $('dictTplEditor');
+  if (box) { box.classList.add('hidden'); box.innerHTML = ''; }
+}
+
+async function saveDictTpl(tid) {
+  let fm;
+  try { fm = JSON.parse($('dictTplFm').value || '{}'); } catch (e) { return toast('field_map JSON 解析失败: ' + e.message, 'err'); }
+  if (!fm || typeof fm !== 'object' || Array.isArray(fm) || !Object.keys(fm).length) {
+    return toast('field_map 必须是非空 JSON 对象', 'err');
+  }
+  try {
+    await api('/api/ingest/mapping-templates/' + tid, { method: 'PUT', body: JSON.stringify({ field_map: fm }) });
+    toast('映射模板已保存', 'ok');
+    closeDictTplEditor();
+    loadMappingTemplates();
+  } catch (e) { toast('保存失败: ' + e.message, 'err'); }
+}
+
+async function deleteDictTpl(tid) {
+  if (!confirm('删除该映射模板？（不影响已入库实例与能力，仅清除可复用的 field_map 沉淀）')) return;
+  try {
+    await api('/api/ingest/mapping-templates/' + tid, { method: 'DELETE' });
+    toast('映射模板已删除', 'ok');
+    loadMappingTemplates();
+  } catch (e) { toast('删除失败: ' + e.message, 'err'); }
 }
 
 function dictConnOpts(selectedId) {
@@ -7739,7 +8122,9 @@ async function loadSession() {
     const j = await api('/api/auth/me', { skipAuthRedirect: true });
     state.session = j.data;
     applyPermissionMatrix(j.data.permissions || {});
-    $('loginError').textContent = '';
+    // 2026-11-23：防旧缓存 index.html 缺元素时抛 "Cannot set properties of null"
+    const loginErrorEl = $('loginError');
+    if (loginErrorEl) loginErrorEl.textContent = '';
     // 硬控：初始密码未修改的用户不进入主应用，强制走改密面板
     if (j.data?.user?.must_change_password) { showPasswordChange(); return; }
     hideLogin();
@@ -7763,6 +8148,9 @@ const _TAB_PERM_REQ = {
 
 function applyPermissionMatrix(perms) {
   const tabs = new Set(perms.tabs || []);
+  // V2 P2-3：缓存平台级 tab 允许集，供项目角色门控叠加
+  state._platformTabs = tabs;
+  state._platformRoleLabel = perms.role_label || perms.role || '-';
   document.querySelectorAll('.tab[data-tab]').forEach(el => {
     const allowed = tabs.size === 0 || tabs.has(el.dataset.tab);
     el.classList.remove('op-hidden'); // GAP-10：不再隐藏
@@ -7788,7 +8176,36 @@ function applyPermissionMatrix(perms) {
     btn.title = allowed ? '' : '当前角色无此操作权限';
   });
   const u = state.session?.user;
-  $('currentUserLabel').textContent = u ? `${u.username}（${perms.role_label || u.role}）` : '';
+  // 2026-11-23：防旧缓存 index.html 缺元素时抛 "Cannot set properties of null"
+  const cuLabelEl = $('currentUserLabel');
+  if (cuLabelEl) cuLabelEl.textContent = u ? `${u.username}（${perms.role_label || u.role}）` : '';
+  applyProjectRoleGate(); // V2 P2-3：叠加项目内角色门控
+}
+
+// V2 P2-3：项目内角色门控——对当前项目只有 viewer 角色时，写入类 tab 禁点（平台级权限之上叠加）。
+// 平台 admin 在项目内 my_role=project_admin，不会被误伤；dev/免鉴权模式后端返回 project_admin。
+const _PROJECT_RO_WRITE_TABS = new Set(['modeling', 'dictionary', 'capability', 'action', 'mcp', 'orchestration', 'ingest', 'approvals']);
+
+function applyProjectRoleGate() {
+  // 取最新项目对象（homeProjects/state.projects 优先，避免 state.currentProject 陈旧 my_role）
+  const id = state.currentProject ? state.currentProject.id : _currentProjectId();
+  const p = (typeof homeProjects !== 'undefined' && homeProjects.find(x => x.id === id))
+    || state.projects.find(x => x.id === id)
+    || state.currentProject;
+  const projectReadOnly = p && (p.my_role || '') === 'viewer';
+  const platformTabs = state._platformTabs || new Set();
+  document.querySelectorAll('.tab[data-tab]').forEach(el => {
+    const t = el.dataset.tab;
+    const platformOk = platformTabs.size === 0 || platformTabs.has(t);
+    if (!platformOk) return; // 平台级禁用保留原工具提示
+    if (projectReadOnly && _PROJECT_RO_WRITE_TABS.has(t)) {
+      el.classList.add('tab-disabled');
+      el.title = '该项目对你只读（项目角色：查看）';
+    } else {
+      el.classList.remove('tab-disabled');
+      el.removeAttribute('title');
+    }
+  });
 }
 
 async function submitLogin() {

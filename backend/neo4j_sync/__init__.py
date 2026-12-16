@@ -23,6 +23,24 @@ class Neo4jSync:
     def __init__(self) -> None:
         self.settings = get_settings()
         self._reachable: bool | None = None
+        self._schema_ready: bool = False
+
+    def _ensure_schema(self, session) -> None:
+        """P3 存储加固：Instance._project_id 索引（进程级一次）。
+
+        读侧统一按项目过滤的前提；旧版 Neo4j（<4.4）不支持 IF NOT EXISTS 时跳过不阻断写入。
+        """
+        if self._schema_ready:
+            return
+        try:
+            session.run(
+                "CREATE INDEX instance_project_id IF NOT EXISTS "
+                "FOR (n:Instance) ON (n._project_id)"
+            )
+            self._schema_ready = True
+        except Exception as e:  # noqa: BLE001
+            self._schema_ready = True  # 不重试（避免每次写入都尝试建索引）
+            logger.info("Neo4j 索引创建跳过（旧版本或已存在）: %s", e)
 
     def _is_reachable(self) -> bool:
         if self._reachable is not None:
@@ -71,6 +89,7 @@ class Neo4jSync:
         )
         try:
             with driver.session() as session:
+                self._ensure_schema(session)
                 for i, inst in enumerate(instances):
                     node_id = inst.get("id") or f"{object_type}_{tx_id}_{i}"
                     props = {k: v for k, v in inst.items() if not k.startswith("_") and k != "object_type"}
@@ -81,13 +100,15 @@ class Neo4jSync:
                         props["_source"] = source
                     props["_tx_id"] = tx_id
                     props["_ontology_id"] = ontology_id
-                    props["_project_id"] = project_id
+                    props["_project_id"] = project_id or "default"
                     props["_imported_at"] = _now()
+                    # P3：MERGE 键含 _project_id——跨项目相同 node_id 不再合并/互覆
                     session.run(
-                        "MERGE (n:Instance {object_type: $ot, node_id: $node_id}) "
+                        "MERGE (n:Instance {object_type: $ot, node_id: $node_id, _project_id: $pid}) "
                         "SET n += $props",
                         ot=object_type,
                         node_id=node_id,
+                        pid=project_id or "default",
                         props=props,
                     )
         finally:
@@ -163,18 +184,19 @@ class Neo4jSync:
                         rel_value = inst.get(rel["id"])
                         if rel_value is None:
                             continue
+                        # P3：MATCH 按 _project_id 限定——防止跨项目同名 node_id 连边
                         session.run(
-                            "MATCH (src:Instance {object_type: $ot, node_id: $src_val}), "
-                            "(dst:Instance {object_type: $tgt_ot, node_id: $tgt_val}) "
+                            "MATCH (src:Instance {object_type: $ot, node_id: $src_val, _project_id: $pid}), "
+                            "(dst:Instance {object_type: $tgt_ot, node_id: $tgt_val, _project_id: $pid}) "
                             "MERGE (src)-[r:REL {rel_id: $rel_id}]->(dst) "
-                            "SET r._ontology_id = $ontology_id, r._project_id = $project_id, r._tx_id = $tx_id",
+                            "SET r._ontology_id = $ontology_id, r._project_id = $pid, r._tx_id = $tx_id",
                             ot=object_type,
                             src_val=str(source_val),
                             tgt_ot=target_id,
                             tgt_val=str(rel_value),
                             rel_id=rel["id"],
                             ontology_id=ontology_id,
-                            project_id=project_id,
+                            pid=project_id or "default",
                             tx_id=tx_id,
                         )
         finally:

@@ -40,10 +40,16 @@ foreach ($d in @("bin", "lib", "share")) { RoboCopy (Join-Path $root "deps\pgsql
 Copy-Item (Join-Path $root "deps\jdk21.zip") (Join-Path $payload "runtime\")
 Copy-Item (Join-Path $root "deps\neo4j-community-2026.09.0-windows.zip") (Join-Path $payload "runtime\")
 
-Write-Host "===== [4/6] 运行时包：Python 安装包 + wheelhouse ====="
+Write-Host "===== [4/6] 运行时包：Python（embeddable 绿色部署 + MSI 安装器兜底）+ wheelhouse ====="
+# 2026-11-20 远程机 MSI 故障报告 P1：捆绑 Python 主路径改为 embeddable zip 绿色部署
+# （无 MSI/注册表/Package Cache 依赖，免幽灵登记与 1603/引擎栈溢出）；MSI exe 保留作兜底。
+$embedZip = Get-ChildItem $downloads -Filter "python-3.10*-embed-amd64.zip" -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($embedZip) { Copy-Item $embedZip.FullName (Join-Path $payload "runtime\") }
+$getPip = Join-Path $downloads "get-pip.py"
+if (Test-Path $getPip) { Copy-Item $getPip (Join-Path $payload "runtime\") }
 $pyInstallerSrc = Get-ChildItem $downloads -Filter "python-3.10*.exe" -ErrorAction SilentlyContinue | Select-Object -First 1
-if (-not $pyInstallerSrc) { throw "缺少捆绑 Python 安装包，请先下载到 $downloads（python-3.10.x-amd64.exe）" }
-Copy-Item $pyInstallerSrc.FullName (Join-Path $payload "runtime\")
+if ($pyInstallerSrc) { Copy-Item $pyInstallerSrc.FullName (Join-Path $payload "runtime\") }
+if (-not ($embedZip -or $pyInstallerSrc)) { throw "缺少捆绑 Python（embeddable zip 或安装器 exe）" }
 $wh = Join-Path $downloads "wheelhouse"
 if (-not (Test-Path $wh)) { throw "缺少 wheelhouse，请先执行：python -m pip download -r backend\requirements.txt -d $wh" }
 $whFiles = Get-ChildItem $wh -File

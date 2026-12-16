@@ -21,6 +21,7 @@ import difflib
 import re
 import time
 import unicodedata
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from typing import Any, Optional
@@ -649,3 +650,136 @@ def federated_lookup(project_id: str, input_term: str, value: str = "",
     return _finish("ok", key_field=term.get("property_id"), value=norm_value,
                    merged=merged, merged_count=len(merged),
                    per_system=per_system, cost_estimate=cost, cost_ms=cost_ms)
+
+
+# ---------------------------------------------------------------------------
+# HF-14①：值级别名归一化（数据字典接入能力执行链）
+#
+# 职责边界（见 hotfix/hotfix-数据字典映射执行链-2026-11-23.md §4）：
+#   值级别名（查找替换，源值 → 标准值）归字典层；计算口径（逻辑判断）留在能力表达式。
+# 语义：lookup 维度值命中前先过本层——
+#   value 与某词条的 synonyms（归一化后）相等 → 返回该词条 canonical（标准值）；
+#   miss / 字典为空 → 原样返回（行为与字典接入前完全一致，向后兼容）。
+# 词条复用既有结构：canonical=标准值、synonyms=值级别名、object_type+property_id 定位维度。
+# 字典变更即时生效（每次执行重建映射表，不缓存）——这是它与表达式承载的核心差异。
+# ---------------------------------------------------------------------------
+
+def value_alias_map(project_id: str) -> dict[tuple[str, str], dict[str, str]]:
+    """构建值级别名映射表：{(object_type, property_id): {别名归一化形态: canonical}}。
+
+    canonical 自身的归一化形态也登记（映射到 canonical 原文），保证"别名与标准值仅
+    大小写/空白差异"时仍收敛到 canonical 原文而非改写。仅收录含 synonyms 的词条；
+    字典为空 → 返回空表（执行链零行为变化）。"""
+    amap: dict[tuple[str, str], dict[str, str]] = {}
+    for t in list_terms(project_id):
+        syns = [s for s in (t.get("synonyms") or []) if str(s).strip()]
+        canonical = (t.get("canonical") or "").strip()
+        if not canonical or not syns:
+            continue
+        key = ((t.get("object_type") or "").strip(), (t.get("property_id") or "").strip())
+        m = amap.setdefault(key, {})
+        m.setdefault(normalize_text(canonical), canonical)
+        for s in syns:
+            m[normalize_text(s)] = canonical
+    return amap
+
+
+def normalize_dimension_value(alias_map: dict, object_type: str, attr_id: str,
+                              value: Any) -> tuple[Any, Optional[dict[str, Any]]]:
+    """单维度值归一化。返回 (生效值, 命中信息)。
+
+    匹配顺序：先精确词条键 (object_type, attr_id)，再回退通用键 ("", attr_id)
+    （object_type 留空的词条对所有同名属性生效）。非字符串值不做归一化。
+    miss → (原值, None)。命中信息：{"alias": 原值, "canonical": 标准值}。"""
+    if not isinstance(value, str) or not alias_map:
+        return value, None
+    vnorm = normalize_text(value)
+    if not vnorm:
+        return value, None
+    canon = alias_map.get(((object_type or "").strip(), (attr_id or "").strip()), {}).get(vnorm)
+    if canon is None:
+        canon = alias_map.get(("", (attr_id or "").strip()), {}).get(vnorm)
+    if canon is None or canon == value:
+        return value, None
+    return canon, {"alias": value, "canonical": canon}
+
+
+# ---------------------------------------------------------------------------
+# HF-14②：field_map 固化为可复用映射模板（mapping_templates 项目级资产）
+# preview/approve 成功后自动落模板；UI 可查看/编辑/复用；重复导入同源表直接套用。
+# ---------------------------------------------------------------------------
+
+MAPPING_TEMPLATES = "mapping_templates"
+
+
+def _templates(project_id: str) -> JsonStore:
+    return JsonStore(MAPPING_TEMPLATES, project_id)
+
+
+def list_mapping_templates(project_id: str) -> list[dict[str, Any]]:
+    return sorted(_templates(project_id).all(),
+                  key=lambda t: (t.get("ontology_id") or "", t.get("object_type") or "",
+                                 t.get("source_ref") or ""))
+
+
+def upsert_mapping_template(project_id: str, ontology_id: str, object_type: str,
+                            source_ref: str, field_map: dict[str, Any],
+                            field_map_source: Optional[str] = None) -> dict[str, Any]:
+    """按 (ontology_id, object_type, source_ref) upsert：已存在则更新 field_map 与
+    updated_at（并累加 use_count），否则新建。field_map 为空时返回 None（不落空模板）。"""
+    fm = {k: v for k, v in (field_map or {}).items() if k and v}
+    if not fm:
+        return None
+    now = _now()
+    for t in _templates(project_id).all():
+        if (t.get("ontology_id") == (ontology_id or "")
+                and t.get("object_type") == (object_type or "")
+                and t.get("source_ref") == (source_ref or "")):
+            rec = _templates(project_id).update(t["id"], {
+                "field_map": fm,
+                "field_map_source": field_map_source or t.get("field_map_source"),
+                "use_count": int(t.get("use_count") or 0) + 1,
+                "updated_at": now,
+            })
+            logger.info("dictionary.mapping_template_update project=%s tpl=%s", project_id, t["id"])
+            return rec
+    rec = _templates(project_id).insert({
+        "id": uuid.uuid4().hex,
+        "ontology_id": ontology_id or "",
+        "object_type": object_type or "",
+        "source_ref": source_ref or "",
+        "field_map": fm,
+        "field_map_source": field_map_source or "file",
+        "use_count": 0,
+        "created_at": now,
+        "updated_at": now,
+    })
+    logger.info("dictionary.mapping_template_create project=%s tpl=%s obj=%s src=%s",
+                project_id, rec["id"], object_type, source_ref)
+    return rec
+
+
+def update_mapping_template(project_id: str, template_id: str,
+                            patch: dict[str, Any]) -> dict[str, Any]:
+    """人工编辑模板（field_map / source_ref）。field_map 必须为非空 JSON 对象。"""
+    allowed = {k: patch[k] for k in ("field_map", "source_ref") if k in patch}
+    if "field_map" in allowed:
+        fm = {k: v for k, v in (allowed["field_map"] or {}).items() if k and v}
+        if not fm:
+            raise ApiError("INVALID_TEMPLATE", "field_map 不能为空", 422)
+        allowed["field_map"] = fm
+    if not allowed:
+        raise ApiError("INVALID_TEMPLATE", "无可更新字段", 422)
+    allowed["updated_at"] = _now()
+    rec = _templates(project_id).update(template_id, allowed)
+    if not rec:
+        raise ApiError("NOT_FOUND", "映射模板不存在", http_status=404)
+    logger.info("dictionary.mapping_template_edit project=%s tpl=%s", project_id, template_id)
+    return rec
+
+
+def delete_mapping_template(project_id: str, template_id: str) -> bool:
+    ok = _templates(project_id).delete(template_id)
+    if ok:
+        logger.info("dictionary.mapping_template_delete project=%s tpl=%s", project_id, template_id)
+    return ok

@@ -25,8 +25,19 @@ if ($cfg.java.home) {
 # Postgres bin 入 PATH
 $pgBin = Join-Path $InstallDir "deps\pgsql\bin"
 $env:PATH = "$pgBin;$env:PATH"
+# Python 定位双模式自适应（2026-11-20 绿色部署）：venv（system/MSI bundled 模式）优先，
+# embedded（embeddable 绿色部署，无 venv）回退 runtime\python\python.exe
 $venvPython = Join-Path $InstallDir "runtime\venv\Scripts\python.exe"
-if (-not (Test-Path $venvPython)) { Write-Host "未找到 venv Python：$venvPython（请重新运行安装）" -ForegroundColor Red; exit 1 }
+$embedPython = Join-Path $InstallDir "runtime\python\python.exe"
+if (Test-Path $venvPython) {
+    # venv 模式（system / MSI bundled）
+} elseif (Test-Path $embedPython) {
+    Write-Host "runtime\venv 不存在（embedded 绿色部署模式），使用捆绑解释器：$embedPython"
+    $venvPython = $embedPython
+} else {
+    Write-Host "未找到 Python 解释器（$venvPython / $embedPython 均缺失，请重新运行安装）" -ForegroundColor Red
+    exit 1
+}
 
 function Stop-ByPort([int]$port) {
     $conns = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue
@@ -163,6 +174,45 @@ function Wait-Fuseki([int]$port, [string]$installDir, [string]$consoleLog, [stri
     return $false
 }
 
+# Postgres 真实探活（2026-11-24 hotfix：端口就绪 != 服务可用）。
+# 强杀后数据目录进入 crash recovery：进程已监听 5432，但一切查询报
+# "FATAL: the database system is starting up"。此时 Wait-Port 会误判为就绪，
+# 后续 createdb / psql 二次确认必然失败并 exit 1，导致后端与前端从未启动。
+# 这里只认 `SELECT 1` 真正返回 1；期间每 5s 打印进度（含上次错误），
+# 超时打印最后错误 + Postgres 日志尾部并 return $false。
+function Wait-PostgresReady([string]$pgBin, [int]$port, [string]$user,
+                            [string]$errLog, [int]$seconds = 90) {
+    $psql = Join-Path $pgBin "psql.exe"
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"   # 启动期 psql 往 stderr 写错误，勿触发 NativeCommandError
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $lastTick = -1
+    $lastErr = ""
+    try {
+        while ($sw.Elapsed.TotalSeconds -lt $seconds) {
+            $raw = & $psql -h 127.0.0.1 -p $port -U $user -tAc "SELECT 1" 2>&1 | Out-String
+            $val = ("$raw").Trim()
+            if ($val -eq "1") {
+                Write-Host ("  Postgres 就绪（SELECT 1 探活通过，耗时 {0:N0}s）" -f $sw.Elapsed.TotalSeconds)
+                return $true
+            }
+            $lastErr = ($val -replace "`r?`n", " ")
+            if ($lastErr.Length -gt 200) { $lastErr = $lastErr.Substring(0, 200) }
+            $tick = [int]($sw.Elapsed.TotalSeconds / 5)
+            if ($tick -ne $lastTick) {
+                $lastTick = $tick
+                Write-Host ("  Postgres 探活中... {0:N0}s/{1}s（{2}）" -f $sw.Elapsed.TotalSeconds, $seconds, $lastErr)
+            }
+            Start-Sleep -Seconds 2
+        }
+    } finally {
+        $ErrorActionPreference = $prevEap
+    }
+    Write-Host ("Postgres 未就绪（{0}s 内 SELECT 1 未返回 1）：{1}" -f $seconds, $lastErr) -ForegroundColor Red
+    Show-LogTail $errLog
+    return $false
+}
+
 # 1) 先清理本安装目录可能残留的旧实例（按当前配置端口 + 按命令行匹配本目录进程）
 Write-Host "[1/5] 清理旧实例（若存在）..."
 foreach ($port in @($P.backend, $P.frontend, $P.fuseki, $P.neo4jHttp, $P.neo4jBolt, $P.postgres)) { Stop-ByPort $port }
@@ -207,6 +257,10 @@ if (-not (Wait-Neo4j $n4jDir.FullName $P.neo4jHttp $n4jConsoleLog 300)) { exit 1
 Write-Host "  Neo4j 就绪"
 
 $pgData = $cfg.postgres.dataDir
+$pgUser = "ont"
+if ($cfg.postgres.user) { $pgUser = $cfg.postgres.user }
+$pgDb = "ont"
+if ($cfg.postgres.dbname) { $pgDb = $cfg.postgres.dbname }
 if (-not (Test-Path (Join-Path $pgData "PG_VERSION"))) { Write-Host "Postgres 数据目录未初始化，请先运行安装" -ForegroundColor Red; exit 1 }
 # Postgres 启动策略（EDB 版 postgres 拒绝在高完整性令牌下运行）：
 #   - 非提升态（双击 bat 的常态）：直接启动 postgres.exe
@@ -219,43 +273,78 @@ $pgExe = Join-Path $pgBin "postgres.exe"
 $pgErrLog = Join-Path $pgLogDir "postgres-err.log"
 $curUser = [System.Security.Principal.WindowsIdentity]::GetCurrent()
 $isElevated = (New-Object System.Security.Principal.WindowsPrincipal($curUser)).IsInRole([System.Security.Principal.WindowsBuiltInRole]::Administrator)
+$createdOk = $false   # 非提升态分支不创建计划任务，统一探活逻辑里需有定义
 if ($isElevated) {
+    # 提升态降权启动，两级策略（2026-11-23 远程机实锤：安全策略禁 schtasks → "Access is
+    # denied"，此前直接失败退出）：
+    #   1) 首选一次性计划任务（RL LIMITED，中完整性）——干净、无窗口
+    #   2) 回退 explorer.exe 派生：explorer 恒为中完整性进程，其子进程继承中完整性令牌，
+    #      EDB postgres 可运行（2026-11-20 安装修复记录现场方案，效果等价；临时 bat 自删除）
+    $pgStarted = $false
     $tn = "OntologyPlatform-PG-$($P.postgres)"
     $tr = 'cmd.exe /c "' + $pgExe + '" -D "' + $pgData + '" >> "' + $pgErrLog + '" 2>&1'
     $prevEap = $ErrorActionPreference
     $ErrorActionPreference = "Continue"
     $null = & schtasks.exe /Create /F /TN $tn /SC ONCE /ST 00:00:00 /RL LIMITED /TR $tr 2>&1
-    if ($LASTEXITCODE -ne 0) { $ErrorActionPreference = $prevEap; Write-Host "创建降权计划任务失败" -ForegroundColor Red; exit 1 }
-    $null = & schtasks.exe /Run /TN $tn 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        $ErrorActionPreference = $prevEap
-        & schtasks.exe /Delete /F /TN $tn 2>&1 | Out-Null
-        Write-Host "触发降权计划任务失败" -ForegroundColor Red; exit 1
+    $createdOk = ($LASTEXITCODE -eq 0)
+    if ($createdOk) {
+        $null = & schtasks.exe /Run /TN $tn 2>&1
+        if ($LASTEXITCODE -eq 0) {
+            $pgStarted = $true
+            Write-Host "  Postgres :$($P.postgres) 经计划任务降权启动（日志 $pgLogDir\）..."
+        } else {
+            & schtasks.exe /Delete /F /TN $tn 2>&1 | Out-Null
+        }
+    }
+    if (-not $pgStarted) {
+        Write-Host "  计划任务降权不可用（被安全策略禁用），回退 explorer.exe 派生中完整性进程..."
+        $pgBat = Join-Path $pgLogDir "_pg_start_tmp.bat"
+        # bat 不写中文（PS 5.1 无 BOM 兼容）；启动后自删除
+        Set-Content -Path $pgBat -Value (('@echo off', 'cd /d "' + $pgBin + '"', '"' + $pgExe + '" -D "' + $pgData + '" >> "' + $pgErrLog + '" 2>&1', 'del "%~f0"') -join "`r`n") -Encoding ascii
+        Start-Process -FilePath "$env:SystemRoot\explorer.exe" -ArgumentList ('"' + $pgBat + '"')
+        Write-Host "  Postgres :$($P.postgres) 经 explorer 派生降权启动（日志 $pgLogDir\）..."
+        Start-Sleep -Seconds 2
+        Remove-Item $pgBat -Force -ErrorAction SilentlyContinue
     }
     $ErrorActionPreference = $prevEap
-    Write-Host "  Postgres :$($P.postgres) 经计划任务降权启动（日志 $pgLogDir\）..."
-    if (-not (Wait-Port $P.postgres 60)) {
-        & schtasks.exe /Delete /F /TN $tn 2>&1 | Out-Null
-        Write-Host "Postgres 启动超时，详见 $pgLogDir\ 与 $pgErrLog" -ForegroundColor Red; exit 1
-    }
-    & schtasks.exe /Delete /F /TN $tn 2>&1 | Out-Null
+    if ($createdOk) { & schtasks.exe /Delete /F /TN $tn 2>&1 | Out-Null }
 } else {
     Start-Process -FilePath $pgExe -ArgumentList ('-D "{0}"' -f $pgData) -WorkingDirectory $pgBin -RedirectStandardError $pgErrLog -WindowStyle Hidden
     Write-Host "  Postgres :$($P.postgres) 等待中（日志 $pgLogDir\ 与 $pgErrLog）..."
-    if (-not (Wait-Port $P.postgres 60)) { Write-Host "Postgres 启动超时，详见 $logsDir\postgres\ 与 $pgErrLog" -ForegroundColor Red; exit 1 }
 }
-if (-not (Wait-Port $P.postgres 60)) { Write-Host "Postgres 启动超时，详见 $pgLogDir" -ForegroundColor Red; exit 1 }
-Write-Host "  Postgres 就绪"
-# 幂等确保 ont 库存在（安装期是提升态无法启动 postgres，故推迟到首次启动时创建）
+# 统一真实探活：两个启动分支都只负责拉起进程，是否可用由 SELECT 1 判定。
+# 90s 上限覆盖 crash recovery；端口在监听但查询被拒时不会误判为就绪。
+if (-not (Wait-PostgresReady $pgBin $P.postgres $pgUser $pgErrLog 90)) {
+    if ($createdOk) { & schtasks.exe /Delete /F /TN $tn 2>&1 | Out-Null }
+    Write-Host "Postgres 未通过真实探活，平台启动中止（详见 $pgLogDir\ 与 $pgErrLog）" -ForegroundColor Red; exit 1
+}
+if ($createdOk) { & schtasks.exe /Delete /F /TN $tn 2>&1 | Out-Null }
+# 幂等确保业务库存在（安装期是提升态无法启动 postgres，故推迟到首次启动时创建）。
+# 显式 -h 127.0.0.1：psql 默认连 localhost，IPv6 环境下会解析到 ::1 与监听地址产生歧义。
+# 用户名/库名从 runtime-config.json 读取，不再硬编码 ont。
 $prevEap = $ErrorActionPreference
 $ErrorActionPreference = "Continue"
-$dbExists = & (Join-Path $pgBin "psql.exe") -p $P.postgres -U ont -tAc "SELECT 1 FROM pg_database WHERE datname = 'ont'" 2>$null | Out-String
+$psqlExe = Join-Path $pgBin "psql.exe"
+$createdbExe = Join-Path $pgBin "createdb.exe"
+$dbQuery = "SELECT 1 FROM pg_database WHERE datname = '$pgDb'"
+$dbExists = & $psqlExe -h 127.0.0.1 -p $P.postgres -U $pgUser -tAc $dbQuery 2>$null | Out-String
 $ErrorActionPreference = $prevEap
 if ("$dbExists" -notmatch "1") {
-    Write-Host "  首次启动，创建 ont 库..."
-    & (Join-Path $pgBin "createdb.exe") -p $P.postgres -U ont ont
-    if ($LASTEXITCODE -ne 0) { Write-Host "createdb ont 失败" -ForegroundColor Red; exit 1 }
-    Write-Host "  ont 库已创建"
+    Write-Host "  首次启动，创建 $pgDb 库..."
+    & $createdbExe -h 127.0.0.1 -p $P.postgres -U $pgUser $pgDb
+    if ($LASTEXITCODE -ne 0) {
+        # 2026-11-20 幂等修复：重装/重启后库已存在但首次检测误判（psql 输出竞态）时，
+        # createdb 报 "already exists" 不算失败——二次确认存在即继续
+        $chk = & $psqlExe -h 127.0.0.1 -p $P.postgres -U $pgUser -tAc $dbQuery 2>$null | Out-String
+        if ("$chk" -match "1") {
+            Write-Host "  $pgDb 库已存在（首次检测误判），继续"
+        } else {
+            Write-Host "createdb $pgDb 失败" -ForegroundColor Red
+            Show-LogTail $pgErrLog
+            exit 1
+        }
+    }
+    Write-Host "  $pgDb 库已创建"
 }
 
 # 3) 后端（端口经 uvicorn 命令行注入，不改源码）
@@ -268,6 +357,19 @@ $env:NEO4J_PASSWORD = $cfg.neo4j.password
 $env:POSTGRES_DSN = "postgresql://$($cfg.postgres.user):ontsecret@localhost:$($P.postgres)/$($cfg.postgres.dbname)"
 $env:PYTHONUTF8 = "1"
 $env:PYTHONIOENCODING = "utf-8"
+# CORS 白名单：从 runtime-config.json 的 backend.corsOrigins 读取（数组，逗号连接）；
+# 未配置时回退为本机前端地址（端口取重分配后的实际值）。局域网 IP 变化时只需改
+# runtime-config.json 追加 origin 后重启后端，无需改本脚本
+# （2026-11-20 hotfix：hotfix/修复方案-后端启动与CORS白名单.md——该变量只在一次性会话
+# 设置时会随终端/重启失效，必须写进启动脚本才能持久）。
+$corsOrigins = "http://localhost:$($P.frontend)"
+if ($cfg.backend -and $cfg.backend.corsOrigins) { $corsOrigins = ($cfg.backend.corsOrigins -join ",") }
+$env:ONTOLOGY_CORS_ORIGINS = $corsOrigins
+Write-Host "  ONTOLOGY_CORS_ORIGINS = $corsOrigins"
+# P0-2（2026-11-26）：生产标记——后端 import 期硬校验（生产态禁止 ONTOLOGY_AUTH_ENABLED=false，
+# CORS 白名单为空时大声告警）。本地开发不经过本脚本，不受影响。
+$env:ONTOLOGY_ENV = "production"
+Write-Host "  ONTOLOGY_ENV = production（生产硬校验已启用）"
 Start-Process $venvPython -ArgumentList "-m","uvicorn","main:app","--host","0.0.0.0","--port",$P.backend -WorkingDirectory (Join-Path $InstallDir "backend") -WindowStyle Hidden
 Write-Host "  等待 /health ..."
 $ok = $false

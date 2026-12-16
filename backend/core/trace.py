@@ -289,6 +289,45 @@ def make_instance_get_steps(trace_id: str, payload: dict[str, Any]) -> TraceBuil
     return b
 
 
+def make_instance_upsert_steps(trace_id: str, result: dict[str, Any]) -> TraceBuilder:
+    """由 instance_upsert 批量 upsert 结果构造统一 steps（data_fetch + compute + result）。
+
+    每行记一条 compute（按业务主键更新/新增 + 受影响字段），末条记汇总 result。
+    行级 detail 集合限量（前 N 行 + total），避免大批量时 details 超体积。
+    """
+    b = TraceBuilder(trace_id)
+    items = result.get("items") or []
+    b.add(TYPE_DATA_FETCH,
+          f"按业务主键 upsert 实例（{result.get('object_type')}），共 {len(items)} 条，"
+          f"更新 {result.get('updated')} / 新增 {result.get('created')}",
+          {"object_type": result.get("object_type"),
+           "stable_key": result.get("stable_key"),
+           "replace_mode": result.get("replace_mode"),
+           "dry_run": bool(result.get("dry_run")),
+           "input_count": len(items),
+           "updated": result.get("updated"),
+           "created": result.get("created"),
+           "skipped": len(result.get("skipped") or [])})
+    for it in items[:MAX_COLLECTION_ITEMS]:
+        changed = it.get("changed_fields") or []
+        b.add(TYPE_COMPUTE,
+              f"{it.get('op')} 业务键 {it.get('key_value')}，"
+              f"变更字段 {', '.join(changed) if changed else '（无）'}",
+              {"op": it.get("op"), "key_value": it.get("key_value"),
+               "record_id": it.get("record_id"),
+               "changed_fields": changed,
+               "error": it.get("error")})
+    b.add(TYPE_RESULT,
+          f"批量 upsert 结果：更新 {result.get('updated')} / 新增 {result.get('created')}"
+          f" / 跳过 {len(result.get('skipped') or [])} / 错误 {len(result.get('errors') or [])}",
+          {"updated": result.get("updated"), "created": result.get("created"),
+           "skipped_count": len(result.get("skipped") or []),
+           "error_count": len(result.get("errors") or []),
+           "stale_marked": result.get("stale_marked"),
+           "rdf_sync_deferred": result.get("rdf_sync_deferred")})
+    return b
+
+
 def make_nl_steps(trace_id: str, source: str, plan: dict[str, Any],
                   outcome: dict[str, Any]) -> TraceBuilder:
     """由 NL 检索/行动执行构造统一 steps（意图解析 → 计划 → 执行 → 结果摘要）。"""

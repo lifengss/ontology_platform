@@ -170,6 +170,15 @@ class TestV202M4bAlignment:
                        json={"username": uname, "password": f"pw-{uname}"})
             assert r.status_code == 200, r.text
             _ctx[f"tok_{uname}"] = r.json()["data"]["token"]
+        # V2 多租户修复（2026-11-26）：项目于 dev 模式创建（private，owner=dev），
+        # 新模型下项目内角色 = 显式成员名单（D1/D2）→ admin 按新端点指派
+        for uname, role in (("owner_a", "editor"), ("owner_b", "editor"),
+                            ("ghost", "editor"), ("modeler_x", "editor"),
+                            ("viewer", "viewer")):
+            r = c.post(f"/api/projects/{_ctx['project']}/members",
+                       headers=_hdr(_ctx["admin"]),
+                       json={"username": uname, "role": role})
+            assert r.status_code == 201, r.text
         # 未认证被拒（401，不泄露存在性）
         r = c.post("/api/alignment/candidates", params=_p())
         assert r.status_code == 401
@@ -185,7 +194,16 @@ class TestV202M4bAlignment:
         assert rb.status_code == 201, rb.text
         _ctx["cb"] = rb.json()["data"]["id"]
 
-        # 双方 private：owner_a 只见自己 CA → CA⇄CB 对不出现
+        # V2 新模型（2026-11-26 §4.4）：private = owner + 项目内 editor/project_admin 成员
+        # （双 writer 互见），故「仅本人可见」须以 project 级＋限定 shared_with 实现
+        # （V2-06 契约：project 级必须非空 shared_with → 共享给 ghost 占位）
+        for oid, tok in ((_ctx["ca"], _ctx["tok_owner_a"]),
+                         (_ctx["cb"], _ctx["tok_owner_b"])):
+            r = c.patch(f"/api/ontologies/{oid}/sharing", params=_p(),
+                        headers=_hdr(tok), json={"sharing": "project",
+                                                 "shared_with": ["ghost"]})
+            assert r.status_code == 200, r.text
+        # 双方 project 级（未互相共享）：owner_a 只见自己 CA → CA⇄CB 对不出现
         r = c.post("/api/alignment/candidates", params=_p(), headers=_hdr(_ctx["tok_owner_a"]))
         assert r.status_code == 200, r.text
         d_a = r.json()["data"]
@@ -194,9 +212,10 @@ class TestV202M4bAlignment:
         cand_pairs_a = [{x["ontology_a"], x["ontology_b"]} for x in d_a["candidates"]]
         assert {_ctx["ca"], _ctx["cb"]} not in cand_pairs_a
 
-        # CA 升 department：owner_b 双方可见 → CA⇄CB 出现；owner_a 仍不可见 CB → 不出现
+        # CA 显式共享给 owner_b：owner_b 双方可见 → CA⇄CB 出现；owner_a 仍不可见 CB → 不出现
         r = c.patch(f"/api/ontologies/{_ctx['ca']}/sharing", params=_p(),
-                    headers=_hdr(_ctx["tok_owner_a"]), json={"sharing": "department"})
+                    headers=_hdr(_ctx["tok_owner_a"]),
+                    json={"sharing": "project", "shared_with": ["owner_b", "ghost"]})
         assert r.status_code == 200, r.text
         d_b = c.post("/api/alignment/candidates", params=_p(),
                      headers=_hdr(_ctx["tok_owner_b"])).json()["data"]
@@ -207,11 +226,15 @@ class TestV202M4bAlignment:
         assert {_ctx["ca"], _ctx["cb"]} not in [{x["ontology_a"], x["ontology_b"]}
                                                 for x in d_a2["candidates"]]
 
-        # CD private(owner_b)：owner_b 可见 CA⇄CD；owner_a 不可见 CD → 不出现
+        # CD(owner_b) 升 project 级（未共享给 owner_a）：owner_b 可见 CA⇄CD；owner_a 不可见 CD → 不出现
         rc = c.post("/api/ontologies", params=_p(), headers=_hdr(_ctx["tok_owner_b"]),
                     json=_onto_body("供应商数据C", "obj_supp_c", "供应商", SUPP_ATTRS_B))
         assert rc.status_code == 201, rc.text
         _ctx["cd"] = rc.json()["data"]["id"]
+        r = c.patch(f"/api/ontologies/{_ctx['cd']}/sharing", params=_p(),
+                    headers=_hdr(_ctx["tok_owner_b"]),
+                    json={"sharing": "project", "shared_with": ["ghost"]})
+        assert r.status_code == 200, r.text
         d_a3 = c.post("/api/alignment/candidates", params=_p(),
                       headers=_hdr(_ctx["tok_owner_a"])).json()["data"]
         assert {_ctx["ca"], _ctx["cd"]} not in [{x["ontology_a"], x["ontology_b"]}
@@ -221,11 +244,11 @@ class TestV202M4bAlignment:
         assert {_ctx["ca"], _ctx["cd"]} in [{x["ontology_a"], x["ontology_b"]}
                                             for x in d_b2["candidates"]]
 
-        # 只读角色（viewer）可发起候选检测（只读 POST），且只见 department 级 CA
+        # 只读角色（viewer）可发起候选检测（只读 POST）；project 级共享范围外对其全部不可见
         r = c.post("/api/alignment/candidates", params=_p(), headers=_hdr(_ctx["tok_viewer"]))
         assert r.status_code == 200, r.text
         vis = set(r.json()["data"]["visible_ontologies"])
-        assert _ctx["ca"] in vis and _ctx["cb"] not in vis and _ctx["cd"] not in vis
+        assert _ctx["ca"] not in vis and _ctx["cb"] not in vis and _ctx["cd"] not in vis
 
     def test_05_declaration_conflict_sign_flow(self):
         """TP-02-04/08/13：手动声明 → 属性冲突决策 → 会签状态机（一票否决）＋审计。"""

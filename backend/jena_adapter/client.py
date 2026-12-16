@@ -258,9 +258,42 @@ def _parse_shacl_report(report: Graph) -> list[dict]:
     return out
 
 
-def graph_uri_for(ontology_id: str) -> str:
-    """本体在 Fuseki 中的命名图标识（与 rdf_sync 写入侧一致）。"""
+def graph_uri_for(ontology_id: str, project_id: str | None = None) -> str:
+    """本体在 Fuseki 中的命名图标识（与 rdf_sync 写入侧一致）。
+
+    P3 存储加固：项目隔离命名图 ``urn:ontology:{pid}:{oid}``；
+    不传 project_id → 旧格式 ``urn:ontology:{oid}``（迁移窗口回退 / 本地展示字段）。
+    """
+    if project_id:
+        return f"urn:ontology:{project_id}:{ontology_id}"
     return f"urn:ontology:{ontology_id}"
+
+
+def _fuseki_probe_graph_has_triples(graph_uri: str) -> bool | None:
+    """探测命名图是否含三元组（P3 双读迁移窗口）。None=探测失败（按有数据处理）。"""
+    settings = get_settings()
+    dataset = getattr(settings, "jena_dataset", "ontology") or "ontology"
+    url = f"{settings.jena_base_url.rstrip('/')}/{dataset}/query"
+    probe = f"ASK {{ GRAPH <{graph_uri}> {{ ?s ?p ?o . }} }}"
+    data = urllib.parse.urlencode({"query": probe}).encode("utf-8")
+    req = urllib.request.Request(url, data=data,
+                                 headers={"Accept": "application/sparql-results+json"}, method="POST")  # noqa: S310
+    try:
+        with urllib.request.urlopen(req, timeout=5) as resp:  # noqa: S310
+            return bool(json.loads(resp.read().decode("utf-8")).get("boolean"))
+    except Exception as e:  # noqa: BLE001
+        logger.warning("命名图探测失败 graph=%s: %s", graph_uri, e)
+        return None
+
+
+def _resolve_graph_dual_read(ontology_id: str, project_id: str) -> str:
+    """P3 双读：新图（带 pid）有数据 → 新 URI；空/探测失败 → 回退旧 URI（迁移窗口）。"""
+    new_uri = graph_uri_for(ontology_id, project_id)
+    old_uri = graph_uri_for(ontology_id)
+    if _fuseki_probe_graph_has_triples(new_uri) is not False:
+        return new_uri
+    logger.info("P3 双读回退旧命名图 ontology_id=%s project_id=%s", ontology_id, project_id)
+    return old_uri
 
 
 def _wrap_graph_filter(query: str, graph_uri: str) -> str:
@@ -307,7 +340,7 @@ def sparql_query(query: str, project_id: str | None = None, ontology_id: str | N
     t0 = time.perf_counter()
     try:
         if engine == "fuseki" and _is_reachable():
-            rows = _sparql_remote(query, ontology_id=ontology_id)
+            rows = _sparql_remote(query, ontology_id=ontology_id, project_id=project_id)
             perf.record("sparql_remote", time.perf_counter() - t0)
             return rows
         if engine == "fuseki":
@@ -320,10 +353,14 @@ def sparql_query(query: str, project_id: str | None = None, ontology_id: str | N
         raise
 
 
-def _sparql_remote(query: str, ontology_id: str | None = None) -> list[dict]:
+def _sparql_remote(query: str, ontology_id: str | None = None,
+                   project_id: str | None = None) -> list[dict]:
     settings = get_settings()
     if ontology_id:
-        query = _wrap_graph_filter(query, graph_uri_for(ontology_id))
+        # P3：项目隔离命名图（带 pid）＋迁移窗口双读回退旧图
+        graph_uri = _resolve_graph_dual_read(ontology_id, project_id) if project_id \
+            else graph_uri_for(ontology_id)
+        query = _wrap_graph_filter(query, graph_uri)
     dataset = getattr(settings, "jena_dataset", "ontology") or "ontology"
     url = f"{settings.jena_base_url.rstrip('/')}/{dataset}/query"
     data = urllib.parse.urlencode({"query": query}).encode("utf-8")

@@ -14,6 +14,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import pathlib
 import re
@@ -465,11 +466,29 @@ def update_user(user_id: str, patch: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def delete_user(user_id: str) -> bool:
-    """物理删除用户记录。返回是否存在被删。"""
+    """物理删除用户记录。返回是否存在被删。
+
+    V2 修复（P2-1）：级联清理该用户在各项目 members 名单（owner 字段不动——
+    owner 须显式转移；被删用户若为 owner，项目按成员名单/部门/公司口径继续判定，
+    由 admin 在成员面板处理）。清理失败不阻断删除（审计留痕）。
+    """
     rec = get_user(user_id)
     if rec is None:
         return False
     _store("auth_users").delete(user_id)
+    username = rec.get("username")
+    if username:
+        try:
+            from core.project_store import ProjectStore
+            ps = ProjectStore()
+            for p in ps.list():
+                if any(m.get("user") == username for m in (p.get("members") or [])):
+                    ps.remove_member(p["id"], username)
+                    audit("project_member_revoke", "system", p["id"],
+                          {"username": username, "reason": "user_deleted"})
+        except Exception as e:  # noqa: BLE001
+            logging.getLogger("auth").warning(
+                "delete_user cascade members cleanup failed for %s: %s", username, e)
     return True
 
 

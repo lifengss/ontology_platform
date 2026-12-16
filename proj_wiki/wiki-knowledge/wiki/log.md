@@ -196,3 +196,11 @@ updated: 2026-11-11
 - 前端：建模页共享等级控制（owner/admin）＋实例详情内容受限提示与开放管理。
 - 验收：`scripts/verify_m2c_multitenant.py` PASS=37/FAIL=0；TC-06-06 由 `scripts/verify_tp0606_delegated_read.py` PASS=13/FAIL=0 联验；L5 93/93；M2-A 67/0、M2-B 19/0 复绿。
 - 见 [[V2开发里程碑]] M2-C ✅、[[source-V2-测试用例]] 脚本登记。
+
+## [2026-12-14] feat | 变更单审批 owner 自审豁免（TC-07-08 边界细化）
+- 变更单审批流（M2-E，`backend/api/router_changesets.py`）细化"提交人不能审批自己的变更单"限制：当**提交人 == 本体 owner 且 sharing=private 且 shared_with 为空**时豁免（模型开发自改自审场景）；非 owner / 已共享 public|department|project / admin 代行非自己 owner 的本体一律维持 403（TC-07-08 不可代签）。
+- 判据用**本体 owner**（`ontology_owner` = `owner or created_by`），与 fusion 会签口径（`_check_signer`：owner 本人签自己那份放行）一致。
+- **关键边界**：approve 端点命中 `REVIEW_POST_RE`，鉴权中间件层已独立强制 review 动作，故豁免只能落在路由 `_review_allowed` 的 Check2（自审禁令），**不豁免 Check1/中间件的 review 门禁**（否则放大权限）；普通 modeler-owner 须经 grant/角色获得 review 能力后方可自审。
+- 新增 `_self_approve_allowed(user, ont)`；豁免命中记 `changeset_self_approved` 审计（reason=owner_private_self_approval）。
+- 测试 `tests/test_changeset_self_approve.py`（5 用例，pytestmark=auth）覆盖：owner 私有自审放行＋留痕 / shared_with 非空 403 / department 共享 403 / admin 代行非 owner 403 / 普通 modeler 无 review 先拒→授 grant 后放行。L5 全量 **408 passed**（基线 403+新增 5）。
+- 见 [[V2开发里程碑]] M2-E、[[多租户与共享等级]]。

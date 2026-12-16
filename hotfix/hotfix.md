@@ -577,3 +577,28 @@ H = 现场服务率（海外德国 3 年 = 0.215653，已含海外加成）
   - 新增 `backend/tests/test_hf13_approve_dedup.py` **5/5**：去重更新（同 stable_key 二次 approve → dedup=1/inserted=0，实例合并保留原 id）/ 批次内重复收敛（单候选两条同 key 只 insert 1）/ 索引命中与全表扫描语义等价（含 ontology_id 归一、int/str str 化比较、无主键元数据不参与）/ 损坏 JSONL 行读取容错 + 写回顺带清理；
   - L5 全量回归 **207/207**（202 既有＋5 新增 HF-13，412.5s 全绿）。
 - **状态**：从「待处理」转为「已修复（HF-13，2026-11-16，本地 commit 未 push）」。**遗留**：`obj_cost_detail.jsonl` 等已存在的撕裂残行（如 D1 里的 `00"}` 等）为历史数据，读侧已容错、写回会顺带清理；不主动扫全库清理（避免误删有效实例）。跨进程并发 append 的文件锁加固未纳入本期（单进程部署下进程内 RLock 已够；若开放多 worker 再补 `msvcrt`/`fcntl`）。
+
+### 14.9 HF-14：映射语义承载层缺失（数据字典未接入执行链 + field_map 不留痕）　【P1｜可维护性/长期运营】
+
+- **登记日期**：2026-11-23。
+- **详情**：见独立文件 [`hotfix-数据字典映射执行链-2026-11-23.md`](hotfix-数据字典映射执行链-2026-11-23.md)。
+- **摘要**：「服务产品部-服务器原厂维保成本核算」项目中，源表字段/口径到本体属性的映射语义全部由 field_map（导入请求体，事后不留痕）与能力表达式（变更需重发布+回归）承担，数据字典页为空、零消费。修复意见 3 项：① lookup 前接入字典别名归一化（字典变更即时生效、不触发能力版本变更）；② field_map 固化为可复用映射模板（UI 可查/可编辑/可套用）；③ 表达式瘦身（别名归一化移入字典后，只留计算口径）。**边界约定**：值级别名进字典，计算口径留在表达式，禁止把逻辑写进字典造成两层真相。
+- **状态**：待处理（属代码改动，须走审批）。**前置数据沉淀已完成（2026-11-23）**：不改动代码，在 `localhost:8123` 用既有 `POST /api/dictionary/terms` 建 15 条词条（清单见 `tutorial/V2.0/数据字典词条清单-服务产品部维保.md`），别名解析全精确命中；此项不改变执行链，代码修复仍待审批。
+
+### 14.10 HF-15：局域网 IP 访问登录报 `Failed to fetch`（CORS 白名单未放行新 IP）　【P1｜部署配置】
+
+- **登记日期**：2026-11-24。
+- **详情**：见独立文件 [`hotfix-CORS白名单缺失-2026-11-24.md`](hotfix-CORS白名单缺失-2026-11-24.md)；配套一键脚本 [`fix-cors-whitelist.ps1`](fix-cors-whitelist.ps1)。
+- **摘要**：新机器 `http://10.124.69.160:8123/` 全新部署，登录报 `Failed to fetch`。根因=`backend/main.py` 的 `allow_origin_regex` 只放行 `localhost|127.0.0.1`，外部来源必须靠 `ONTOLOGY_CORS_ORIGINS` 显式注入；安装包生成的 `runtime-config.json` 默认白名单只含本机来源，未追加局域网 IP → 预检 `400 Disallowed CORS origin` 且无 ACAO 头 → 浏览器拒绝。已实测复现（含 `Origin` 的 OPTIONS 400 / 对照组 localhost 200 / 浏览器 `loginError=Failed to fetch`）。
+- **修复**：**只改部署配置/启动脚本，不改业务代码**——`runtime-config.json` 补 `backend.corsOrigins`（含本机全部 IPv4），`start-services.ps1` 补 `$env:ONTOLOGY_CORS_ORIGINS` 注入段，重启后端并验证预检。治本项（后端放行同主机任意端口 / 前端同源化）属代码改动，须审批，未做。
+- **状态**：方案 + 一键脚本已交付，由用户在远程桌面执行（本机无法访问该实例文件系统）。脚本已通过 PS 5.1 语法解析与沙盒演练（无 BOM、数组不退化为标量、注入段位置正确、幂等）。
+- **防复发**：IP 由 DHCP 分配（本次 `10.49.32.253` → `10.124.69.160`），建议固定 IP/DNS 或让启动脚本每次自动重建白名单；`allow_credentials=True` 下不可用 `allow_origins=["*"]`。
+
+### 14.11 HF-16：Postgres 假就绪导致平台启动中断　【P1｜部署脚本｜已修复】
+
+- **登记日期**：2026-11-24。
+- **详情**：见独立文件 [`hotfix-Postgres假就绪导致启动中断-20261124.md`](hotfix-Postgres假就绪导致启动中断-20261124.md)（含第六节「修复落地」）。
+- **摘要**：HF-15 的 UAC 修复重启后，Postgres 被强杀进入 crash recovery —— 进程已监听 5432 但拒绝查询（`FATAL: the database system is starting up`）。`start-services.ps1` 用 `Wait-Port` 判「端口通=就绪」，误判后立刻 `createdb` + psql 二次确认撞上 starting up → `exit 1` 于 `[2/5]` 提前退出，**后端/前端从未启动**。末尾的 CORS 400 是连带症状，不是 CORS 问题。与 Fuseki（10-29/30）、Neo4j（10-29）历史事故同源：**端口就绪 ≠ 服务可用**，Postgres 是遗漏项。
+- **修复（已落地，仅部署脚本）**：`installer/scripts/start-services.ps1` 与 `installer/payload/scripts/start-services.ps1` 同步修改——① 新增 `Wait-PostgresReady`（`SELECT 1` 真实探活，90s，进度/错误/日志尾部输出，stderr 不抛异常）；② 删三处 `Wait-Port $P.postgres 60`，改为公共一处真实探活；③ `psql`/`createdb` 显式 `-h 127.0.0.1` 规避 `localhost→::1`，用户/库名改从 `runtime-config.json` 读；④ createdb 二次确认失败打印日志尾部。附带初始化 `$createdOk`。
+- **验证**：PS 5.1 解析两份 `PARSE=OK`；探活函数单测 4/4（crash recovery 不误判 / SELECT 1 就绪 / 不可达返回 false / 不抛 NativeCommandError）；`apply-postgres-hotfix.ps1` 沙盒演练替换+备份+解析+幂等全通过。**端到端启动验证待远端重启时确认**（本机无运行中 Postgres）。
+- **已部署实例**：源码仓改动不会自动同步，需把 `hotfix/apply-postgres-hotfix.ps1` + `hotfix/start-services-fixed.ps1` 复制到远端执行（自动备份、替换、语法校验、失败回滚），然后重启平台。改动前备份 `hotfix/start-services.ps1.bak-20261124-174604`。

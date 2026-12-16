@@ -1,0 +1,365 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>格物 Lattice · 说句话，给你的 AI 装上业务大脑</title>
+<style>
+  :root{
+    --ink:#1a2233; --ink-soft:#4a5568; --muted:#8a94a6;
+    --primary:#2b5cff; --primary-dark:#1e44c8;
+    --accent:#00b8a9;
+    --bg:#f6f8fc; --card:#ffffff; --line:#e4e9f2;
+    --radius:14px;
+    --shadow:0 2px 12px rgba(26,34,51,.06), 0 12px 32px rgba(26,34,51,.06);
+  }
+  *{margin:0;padding:0;box-sizing:border-box}
+  body{font-family:"PingFang SC","Microsoft YaHei","Segoe UI",sans-serif;color:var(--ink);background:var(--bg);line-height:1.7}
+  a{color:var(--primary);text-decoration:none}
+  .wrap{max-width:900px;margin:0 auto;padding:0 24px}
+
+  header{padding:64px 0 56px;background:
+    radial-gradient(700px 340px at 15% 0%,rgba(43,92,255,.12),transparent),
+    radial-gradient(600px 300px at 85% 10%,rgba(0,184,169,.12),transparent);text-align:center}
+  .logo{display:inline-flex;align-items:center;gap:10px;font-weight:700;font-size:18px;color:var(--ink)}
+  .logo .mark{width:30px;height:30px;border-radius:8px;background:linear-gradient(135deg,var(--primary),var(--accent));display:flex;align-items:center;justify-content:center;color:#fff;font-size:14px;font-weight:800}
+  .logo small{font-weight:400;color:var(--muted);font-size:12px}
+  .pill{display:inline-flex;flex-wrap:wrap;justify-content:center;align-items:center;gap:6px 10px;background:#fff;border:1px solid var(--line);border-radius:999px;padding:7px 18px;font-size:13px;color:var(--ink-soft);box-shadow:var(--shadow);margin:26px 0 22px}
+  .pill b{color:var(--primary)}
+  h1{font-size:44px;line-height:1.3;letter-spacing:-.5px}
+  h1 .grad{background:linear-gradient(120deg,var(--primary),var(--accent));-webkit-background-clip:text;background-clip:text;color:transparent}
+  .sub{margin-top:16px;font-size:17px;color:var(--ink-soft);max-width:640px;margin-left:auto;margin-right:auto}
+  .hero-cta{margin-top:26px;display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+  .btn{display:inline-flex;align-items:center;gap:8px;padding:12px 26px;border-radius:10px;font-size:15px;font-weight:600}
+  .btn-primary{background:var(--primary);color:#fff;box-shadow:0 6px 18px rgba(43,92,255,.3)}
+  .btn-ghost{border:1px solid var(--line);background:#fff;color:var(--ink)}
+  .hero-meta{margin-top:14px;font-size:14px;color:var(--muted)}
+  .hero-meta b{color:var(--ink-soft)}
+
+  section{padding:52px 0}
+  section:nth-of-type(even){background:#fff;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+  .sec-head{text-align:center;margin-bottom:34px}
+  .sec-head .tag{font-size:12px;font-weight:600;color:var(--primary);letter-spacing:2px}
+  .sec-head h2{font-size:27px;margin-top:6px}
+  .sec-head p{color:var(--ink-soft);margin-top:8px;font-size:14.5px}
+
+  .flow{display:flex;align-items:stretch;gap:0;justify-content:center;flex-wrap:wrap}
+  .flow-step{flex:1;min-width:160px;max-width:210px;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:18px 14px;text-align:center;box-shadow:var(--shadow)}
+  .flow-step .num{width:30px;height:30px;border-radius:50%;background:linear-gradient(135deg,var(--primary),var(--accent));color:#fff;font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:center;margin:0 auto 10px}
+  .flow-step b{display:block;font-size:14.5px;margin-bottom:5px}
+  .flow-step span{font-size:12.5px;color:var(--muted)}
+  .flow-arrow{align-self:center;color:var(--muted);font-size:20px;padding:0 8px}
+  .flow-note{margin-top:16px;font-size:13px;color:var(--ink-soft);background:var(--card);border:1px dashed var(--line);border-radius:10px;padding:9px 16px;display:inline-block}
+
+  .grid2{display:grid;grid-template-columns:repeat(2,1fr);gap:16px}
+  .fix{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:20px 22px;box-shadow:var(--shadow)}
+  .fix .pain{font-size:14.5px;font-weight:600;color:#c0392b;margin-bottom:8px}
+  .fix .sol{font-size:13.5px;color:var(--ink-soft)}
+  .fix .gain{display:inline-block;margin-top:10px;font-size:12.5px;color:#00857a;background:#e6faf7;border:1px solid #c3efe9;border-radius:8px;padding:4px 12px}
+
+  .stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px}
+  .stat{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:18px 16px;text-align:center;box-shadow:var(--shadow)}
+  .stat b{display:block;font-size:26px;color:var(--primary)}
+  .stat span{font-size:12.5px;color:var(--muted)}
+  .proof-line{margin-top:16px;text-align:center;font-size:13.5px;color:var(--ink-soft)}
+
+  .stack{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;align-items:stretch}
+  .layer{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 18px;text-align:center;min-width:130px}
+  .layer b{display:block;font-size:14px}
+  .layer span{font-size:12px;color:var(--muted)}
+  .layer.hero-layer{border:1.5px solid var(--accent);background:#e6faf7}
+  .layer.hero-layer b{color:#085041}
+  .layer.hero-layer span{color:#0F6E56}
+  .stack-arrow{align-self:center;color:var(--muted);font-size:18px}
+  .stack-note{margin-top:14px;text-align:center;font-size:12.5px;color:var(--muted)}
+
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:24px;box-shadow:var(--shadow);transition:.2s}
+  .card:hover{transform:translateY(-3px);box-shadow:0 6px 24px rgba(26,34,51,.10)}
+  .card .ico{width:44px;height:44px;border-radius:11px;display:flex;align-items:center;justify-content:center;font-size:21px;margin-bottom:12px;background:rgba(43,92,255,.10)}
+  .card h3{font-size:16.5px;margin-bottom:8px}
+  .card p{font-size:13.5px;color:var(--ink-soft)}
+
+  .story{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:26px 28px;box-shadow:var(--shadow);margin-top:18px;text-align:left}
+  .story h3{font-size:17px;margin-bottom:6px}
+  .story .who{font-size:12.5px;color:var(--muted);margin-bottom:10px}
+  .story p{font-size:14px;color:var(--ink-soft)}
+  .story .result{margin-top:14px;display:flex;gap:12px;flex-wrap:wrap}
+  .result .r{background:#f0f4ff;border:1px solid #dbe4ff;border-radius:10px;padding:8px 14px;font-size:13px;color:var(--primary-dark)}
+  .result .r b{font-size:15px}
+
+  .cmp{width:100%;border-collapse:separate;border-spacing:0;background:var(--card);border:1px solid var(--line);border-radius:var(--radius);overflow:hidden;box-shadow:var(--shadow)}
+  .cmp th,.cmp td{padding:13px 16px;font-size:13.5px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+  .cmp th{background:#f0f4ff;color:var(--primary-dark);font-size:14px}
+  .cmp tr:last-child td{border-bottom:none}
+  .cmp td:first-child{font-weight:600;color:var(--ink)}
+  .cmp .ok{color:#00857a;font-weight:600}
+
+  .arch{display:grid;grid-template-columns:1fr 1fr;gap:18px;margin-top:34px}
+  .arch-box{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:22px;box-shadow:var(--shadow)}
+  .arch-box h3{font-size:15.5px;margin-bottom:12px;color:var(--primary)}
+  .chips{display:flex;flex-wrap:wrap;gap:8px}
+  .chip{font-size:12.5px;padding:5px 12px;border-radius:8px;background:#f0f4ff;color:var(--primary-dark);border:1px solid #dbe4ff}
+  .chip.t{background:#e6faf7;color:#00857a;border-color:#c3efe9}
+
+  .cta{background:linear-gradient(130deg,#1e44c8,#2b5cff 55%,#00b8a9);border-radius:20px;color:#fff;text-align:center;padding:48px 28px;box-shadow:0 16px 40px rgba(43,92,255,.25)}
+  .cta h2{font-size:26px;margin-bottom:10px}
+  .cta p{opacity:.92;font-size:15px}
+  .cta .addr{margin-top:20px;display:inline-block;background:rgba(255,255,255,.14);border:1px solid rgba(255,255,255,.3);border-radius:12px;padding:12px 24px;font-size:16px;font-weight:600}
+  .cta .mail{margin-top:12px;font-size:14px;opacity:.9}
+  .cta .mail b{font-weight:700}
+
+  footer{padding:26px 0 36px;text-align:center;font-size:12.5px;color:var(--muted)}
+
+  @media (max-width:760px){
+    h1{font-size:30px}
+    .grid2,.grid3,.arch{grid-template-columns:1fr}
+    .stats{grid-template-columns:repeat(2,1fr)}
+    .flow-arrow,.stack-arrow{display:none}
+    .stack{flex-direction:column;align-items:stretch}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <div class="logo"><div class="mark">格</div>格物 Lattice<small>企业业务本体平台</small></div>
+    <div class="pill">🎉 智能化转型部上线 · 开放试用 · <b>给你的 AI 装上业务大脑</b></div>
+    <h1>说句话，就能<br>给 AI 装上<span class="grad">业务大脑</span></h1>
+    <p class="sub">不用写代码，不用懂技术。把业务规则和数据喂给它，AI 从"猜答案"变成"查证答"。30 分钟，亲手跑通一遍。</p>
+    <div class="hero-cta">
+      <span class="btn btn-primary">🚀 现在就试</span>
+      <span class="btn btn-ghost">✉️ 邮件拿账号</span>
+    </div>
+    <div class="hero-meta">🌐 <b>http://10.124.69.160:8123</b> · 邮箱 <b>lif_lc@ieisystem.com</b>（注明使用场景即可）</div>
+  </div>
+</header>
+
+<section>
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="tag">QUICK START</div>
+      <h2>30 分钟，亲手跑通一遍</h2>
+      <p>不用看完任何文档——照这四步走，你就知道它值不值得用。</p>
+    </div>
+    <div class="flow">
+      <div class="flow-step"><div class="num">1</div><b>拿账号</b><span>发封邮件申请，开通即用</span></div>
+      <div class="flow-arrow">→</div>
+      <div class="flow-step"><div class="num">2</div><b>说句话建模型</b><span>用自然语言描述你的业务场景</span></div>
+      <div class="flow-arrow">→</div>
+      <div class="flow-step"><div class="num">3</div><b>导一份数据</b><span>Excel 台账拖进来，审核入库</span></div>
+      <div class="flow-arrow">→</div>
+      <div class="flow-step"><div class="num">4</div><b>连上你的 AI</b><span>Skill 包导入 AI 平台，开聊</span></div>
+    </div>
+    <div style="text-align:center"><span class="flow-note">💡 建议带上你最熟悉的业务场景来试——用你的真实数据，判断才有意义</span></div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="tag">WHY IT HELPS</div>
+      <h2>这些坑，它替你填了</h2>
+      <p>每个都是 AI 落地路上真实摔过跤的地方——一句话痛点，一个解法。</p>
+    </div>
+    <div class="grid2">
+      <div class="fix"><div class="pain">❌ "Agent 一口一个数，不敢信也不敢用"</div><div class="sol">业务对象、规则、口径统一建模，经 MCP 暴露给 AI——它答的是查证过的数，不是编的。</div><span class="gain">✅ 答的数可复算、可对账</span></div>
+      <div class="fix"><div class="pain">❌ "规则在文档里，AI 根本用不上"</div><div class="sol">自然语言、文档逆向、Excel 导入多种建模方式，业务专家自己就能上手，不用等开发排期。</div><span class="gain">✅ 建模从数天缩到小时级</span></div>
+      <div class="fix"><div class="pain">❌ "AI 生成的数据敢直接入库吗？"</div><div class="sol">AI 输出一律先审核、自动校验，通过才落库——永不直连业务库。</div><span class="gain">✅ 放心用 AI 干活，脏数据进不来</span></div>
+      <div class="fix"><div class="pain">❌ "业务刚变，模型就跟不上了"</div><div class="sol">按场景起模型，随业务扩增自动融合；发现模型缺字段缺枚举，一键修复。</div><span class="gain">✅ 业务变更当天生效，不欠技术债</span></div>
+      <div class="fix"><div class="pain">❌ "这个数怎么算的？没人说得清"</div><div class="sol">每个数字都有血缘可追溯，操作全程留痕、防篡改。</div><span class="gain">✅ 每个结论都有据可查</span></div>
+      <div class="fix"><div class="pain">❌ "想接业务库，卡在安全评审"</div><div class="sol">权限细粒度管控、凭据托管，带权访问外部库——数据留在源库，只取结果。</div><span class="gain">✅ 数据不出域，评审有抓手</span></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="tag">PROOF</div>
+      <h2>不是 Demo，是跑出来的成绩</h2>
+    </div>
+    <div class="stats">
+      <div class="stat"><b>100%</b><span>批量复算通过率<br>（1200 行 × 11 输出列）</span></div>
+      <div class="stat"><b>1e-9</b><span>成本硬基准误差容差<br>（87 项全过）</span></div>
+      <div class="stat"><b>小时级</b><span>文档 → 业务模型<br>（原来要几天）</span></div>
+      <div class="stat"><b>0 代码</b><span>规则变更改配置即生效<br>（不用发版）</span></div>
+    </div>
+    <div class="proof-line">已承载维保服务产品成本基线核算等真实业务运行，指标可复现、可核对。</div>
+
+    <div class="story">
+      <h3>💰 维保服务产品成本基线核算：把"老师傅的经验"变成可复算的模型</h3>
+      <div class="who">场景：服务产品成本核算 · 人工成本、备件成本、管理费、成本率等多口径公式</div>
+      <p>过去成本核算靠专家经验和分散的 Excel，口径一变就要人工重算。现在：业务规则沉淀为平台公式能力，基线数据经审核入库，改配置即出新结果——全程零代码。</p>
+      <div class="result">
+        <span class="r">批量复算 <b>1200 行</b> × 11 输出列 <b>100% 通过</b></span>
+        <span class="r">硬基准 <b>87 项</b>，误差容差 <b>1e-9</b></span>
+        <span class="r">规则变更 <b>0 代码</b></span>
+      </div>
+    </div>
+    <div class="story">
+      <h3>🤖 给大模型 Agent 装上"业务大脑"</h3>
+      <div class="who">场景：AI 问数 / 归因 / 核算 · Agent 通过 MCP 接入平台</div>
+      <p>Agent 不再直连业务库"盲猜"，而是调用平台暴露的语义工具：结构化查询替代向量检索的"大概齐"，公式能力让 Agent 能执行业务计算。配套 Skill 资源包导入 AI 平台后，业务同学用自然语言即可完成建模、导入、问数全流程。</p>
+      <div class="result">
+        <span class="r">问数结果<b>可判定、可复算</b></span>
+        <span class="r">MCP 标准协议，<b>主流 AI 平台即插即用</b></span>
+        <span class="r">自然语言操作<b>全流程</b>，业务零门槛</span>
+      </div>
+    </div>
+    <div class="story">
+      <h3>📄 文档逆向建模：读文档建模型，从数天到小时级</h3>
+      <div class="who">场景：存量制度文档 / PRD / 台账表格的知识化</div>
+      <p>上传 txt / md / docx / xlsx / pdf 文档，平台异步抽取业务对象与关系生成模型草案，专家审核修订后发布。AI 抽取结果同样先审核、校验后才落库——快，但不牺牲准确性。</p>
+      <div class="result">
+        <span class="r">单份文档建模<b>小时级</b>完成（原需数天）</span>
+        <span class="r">AI 草案 + 专家审核，<b>质量双保险</b></span>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="tag">ONE PICTURE</div>
+      <h2>一张图看懂：它补的是认知层</h2>
+    </div>
+    <div class="stack">
+      <div class="layer"><b>数据层</b><span>有数</span></div>
+      <div class="stack-arrow">→</div>
+      <div class="layer"><b>信息层</b><span>能查</span></div>
+      <div class="stack-arrow">→</div>
+      <div class="layer hero-layer"><b>认知层 · 格物在这</b><span>懂业务：口径统一·规则可算·结论可信</span></div>
+      <div class="stack-arrow">→</div>
+      <div class="layer"><b>决策层</b><span>能行动</span></div>
+    </div>
+    <div class="stack-note">企业的 AI 投入多在"有数、能查"，认知层是断层——认知不稳，Agent 干得越多错得越快。它与 RAG 互补：结构化规则交给格物，叙述性知识交给知识库。</div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="tag">WHY LATTICE</div>
+      <h2>和常见方案比，差异在哪？</h2>
+      <p>每种方案都有自己的适用场景——把差异摆出来，帮你判断什么时候该选本体平台。</p>
+    </div>
+    <table class="cmp">
+      <tr><th style="width:22%">方案</th><th>擅长</th><th>在"业务问数 / AI 落地"场景的局限</th></tr>
+      <tr>
+        <td>RAG / 向量检索</td>
+        <td>文档问答、模糊检索，冷启动快</td>
+        <td>返回的是"相似文本片段"，不是确定的数据；口径不统一、无法执行计算、结果不可复算</td>
+      </tr>
+      <tr>
+        <td>让 Agent 直连业务库</td>
+        <td>数据最"鲜"，实现门槛低</td>
+        <td>LLM 看不懂业务语义与规则，答错率高；权限管控粗放；无审核校验，安全评审难过</td>
+      </tr>
+      <tr>
+        <td>自研拼装（脚本 + 接口）</td>
+        <td>需求明确时最灵活</td>
+        <td>每个场景重复造轮子；规则写死在代码里，业务变更即发版；无统一治理与审计</td>
+      </tr>
+      <tr>
+        <td>传统本体工具<br><span style="font-weight:400;color:var(--muted);font-size:12px">Protégé / TopBraid 等</span></td>
+        <td>本体建模标准完善，语义表达能力强，学术界主流</td>
+        <td>使用门槛高：要懂 OWL/SPARQL，建模靠手工逐项编辑；面向本体工程师设计，业务专家难以参与；与 AI 平台、Agent 生态基本脱节</td>
+      </tr>
+      <tr>
+        <td><span class="ok">✔ 格物 Lattice</span></td>
+        <td><span class="ok">AI 原生 + 全面支持 MCP：自然语言建模、Skill 资源包导入各类 AI 平台即可无感自然语言操作平台，业务专家零门槛参与</span></td>
+        <td>—</td>
+      </tr>
+      <tr>
+        <td colspan="3" style="color:var(--ink-soft)">与 RAG 是<b>互补</b>而非替代：叙述性知识交给 RAG，结构化业务数据与计算规则交给本体平台，两者共同构成 AI 应用的知识底座。</td>
+      </tr>
+    </table>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="tag">TRUST &amp; GOVERNANCE</div>
+      <h2>安全可信，是设计出来的</h2>
+      <p>可信不是口号——从数据进门到结果出门，每一环都有机制兜底。</p>
+    </div>
+    <div class="flow">
+      <div class="flow-step"><div class="num">1</div><b>身份</b><span>RBAC 登录鉴权 + 身份联邦</span></div>
+      <div class="flow-arrow">→</div>
+      <div class="flow-step"><div class="num">2</div><b>接入</b><span>凭据托管 · 带权访问外部库</span></div>
+      <div class="flow-arrow">→</div>
+      <div class="flow-step"><div class="num">3</div><b>校验</b><span>SHACL 约束逐条核查</span></div>
+      <div class="flow-arrow">→</div>
+      <div class="flow-step"><div class="num">4</div><b>审核</b><span>人工审批后才落库</span></div>
+      <div class="flow-arrow">→</div>
+      <div class="flow-step"><div class="num">5</div><b>追溯</b><span>血缘 + 哈希链审计日志</span></div>
+    </div>
+    <div style="text-align:center"><span class="flow-note">⚠️ 实例归化铁律：AI / LLM / 映射产生的数据永不直接落库，五道关卡缺一不可</span></div>
+
+    <div class="arch">
+      <div class="arch-box">
+        <h3>🧱 技术架构（技术同学关心的都在这）</h3>
+        <div class="chips">
+          <span class="chip">FastAPI 后端</span>
+          <span class="chip">原生 JS 前端（无构建）</span>
+          <span class="chip">Apache Jena / Fuseki · RDF</span>
+          <span class="chip">Neo4j · 图数据库</span>
+          <span class="chip">PostgreSQL + pgvector</span>
+          <span class="chip">Docker Compose 一键部署</span>
+          <span class="chip t">SPARQL / REST / GraphQL 开放查询</span>
+          <span class="chip t">CDC 流式同步业务库变更</span>
+        </div>
+      </div>
+      <div class="arch-box">
+        <h3>🛡️ 治理机制（安全同学关心的都在这）</h3>
+        <div class="chips">
+          <span class="chip">全局登录鉴权（Bearer Token）</span>
+          <span class="chip">多项目数据隔离</span>
+          <span class="chip">候选 → 审核 → 落库 铁律</span>
+          <span class="chip">细粒度血缘（实例级/字段级）</span>
+          <span class="chip">JSONL 旁路日志 · 哈希链防篡改</span>
+          <span class="chip">数据健康度四维评估看板</span>
+          <span class="chip t">凭据本地托管（明文不入库）</span>
+          <span class="chip t">MCP 静态 Token 按项目隔离</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="sec-head">
+      <div class="tag">BEYOND TRIAL</div>
+      <h2>试用之后，能真正落地吗？</h2>
+      <p>降学习成本、降集成成本、降扩展成本——回答"试用之后能不能留下来"。</p>
+    </div>
+    <div class="grid3">
+      <div class="card"><div class="ico">📖</div><h3>内置完整使用教程</h3><p>平台内置覆盖全部功能的使用教程，新用户跟着教程走一遍即可独立上手——学习成本趋近于零，不需要专人培训。</p></div>
+      <div class="card"><div class="ico">🔌</div><h3>开放北向接口</h3><p>能力层与业务逻辑层提供北向接口扩展点，接口文档齐全，上层应用与外部系统可按契约直接对接，无需侵入平台内部。</p></div>
+      <div class="card"><div class="ico">🛠️</div><h3>支持二次开发</h3><p>本体、能力、编排均可配置化扩展，Docker Compose 一键部署、代码开放可改——按你的业务长出自己的平台，而不是削足适履。</p></div>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="wrap">
+    <div class="cta">
+      <h2>带上你的场景，现在就试</h2>
+      <p>用你的真实数据跑一遍，再决定要不要投入——30 分钟足够。</p>
+      <div class="addr">🌐 http://10.124.69.160:8123</div>
+      <p class="mail">邮件联系 <b>lif_lc@ieisystem.com</b> 申请账号，附上使用场景更好哦</p>
+    </div>
+  </div>
+</section>
+
+<footer>
+  格物 Lattice · 企业业务本体平台 — 智能化转型部 / AI COE
+</footer>
+
+</body>
+</html>
