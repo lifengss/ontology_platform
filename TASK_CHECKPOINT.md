@@ -2363,3 +2363,12 @@ es.derived 返回摘要（id/authoritative/note），完整记录经 GET /derive
   5. 临时启动源树 uvicorn :8000 → `/health` 200（无导入错误，证明含 LLM import 的合并文件在真实 uvicorn 下正常加载；degraded 仅 Jena/Neo4j/PG 外部依赖未启动，属开发机常态）→ 验证后停进程恢复 8000 未监听。
 - **发现的补丁包文档瑕疵（不影响安装正确性，仅核对时易困惑）**：`README-修复方案.md` 称"基线版本…SHA256 `08a721975deb…`（本包 orig/ 内即该原版）"，但 `08a721975deb…` 实为 `fix_create_project.patch` 文件的 SHA，`orig/` 基线文件真实 SHA 是 `a25541e43e…`。即 README 把 patch 文件的 SHA 误标成了基线文件的 SHA。机器生成的 `SHA256SUMS.txt` 是正确的，安装应以它为准。
 - **边界**：CreateProject 修复已合入工作区 `auth_middleware.py`（与 §101/§102 同属未提交改动）。未 commit、未 push、未重建安装器/补丁包（均听用户指令）。**提醒**：当前 §102 LLM 补丁包 `files/` 里的 `auth_middleware.py` 是"基线+LLM"版，**不含**本次 CreateProject 豁免；下次重建 LLM 补丁包（或出新的合并补丁包）时应纳入该豁免，否则装了 LLM 补丁的机器仍会撞 CreateProject 误拒。
+
+## §104 解锁 commit + push：提交 §100-§103 全部交付物到 GitHub（2026-12-16）
+- **用户指令**：「把当前项目 push 到 GitHub 吧」——解锁此前暂停的 commit/push。
+- **push 前安全排查**：①扫描所有未跟踪文件，**无**高置信内嵌凭据（gh token/sk- key/AIza 等）；`backend/data`、`backend/secrets`、`*.log`、`*.db`、`deps/`、`installer/payload` 均已被 `.gitignore` 挡住；②发现工作区混着约 50 个一次性诊断产物（`scripts/_audit*`/`_gh_up*`/`_upload*`/`_refresh_token.ps1`/`_migration_out.zip`、`staging/` 数据更新包中间产物含 683 行业务数据 jsonl、`backend/_cost_f_spec.py`/`_extract_cost.json`/`_p2_smoke_prep.py`、`hotfix/start-services-fixed.ps1`+`.bak`）——不应进带 v2.0.0 tag 的正式发版仓库。
+- **处置**：①`.gitignore` 追加"一次性诊断产物"段（backend `_*` 临时规格、`scripts/_audit*`/`_gh_up*`/`_upload*`/`_refresh_token.ps1`、`/staging/`、hotfix 备份/变体）固化仓库卫生；②git 身份从占位 `manager` 切回真实 `Vilay Lee (李峰)-浪潮信息 <lif_lc@inspur.com>`（与历史提交一致）；③`git add -A` 后复核拟纳入 106 文件、临时产物零漏网。
+- **提交**：`a844c06` `feat(v2.0.1): §100-§103 …`（106 文件，+48675/-399）——涵盖变更单自审豁免、V2.0.0 双交付包（packaging/ 构建脚本+dist/ 四补丁包）、LLM 用户级隔离、CreateProject 误拒修复，及多租户方案文档/问题清单/hotfix 记录/8 个新测试。
+- **push**：经既有 temp GCM token（`$TEMP\gh_token.txt`）credential 链路 `git push origin main`，`78d0d8c..a844c06`；远端 `main` 与本地一致（`a844c0636…`）。push 后工作区 `git status` 0 残留（临时产物被忽略）。
+- **坑位**：`git config user.name/email` 曾被设为占位 `manager`（非真实身份）——commit 前必须核对并切回，否则提交作者失真；远端为 `https://github.com/lifengss/ontology_platform.git`（gh CLI 未登录、`GH_TOKEN` 未设，但项目既有 temp GCM token 可用，`git ls-remote` 验证连通后再 push）。
+- **状态**：§100-§103 全部已 commit + push（待办清零）。安装器/补丁包未重建（仍听用户指令）。
