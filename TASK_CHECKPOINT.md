@@ -2372,3 +2372,34 @@ es.derived 返回摘要（id/authoritative/note），完整记录经 GET /derive
 - **push**：经既有 temp GCM token（`$TEMP\gh_token.txt`）credential 链路 `git push origin main`，`78d0d8c..a844c06`；远端 `main` 与本地一致（`a844c0636…`）。push 后工作区 `git status` 0 残留（临时产物被忽略）。
 - **坑位**：`git config user.name/email` 曾被设为占位 `manager`（非真实身份）——commit 前必须核对并切回，否则提交作者失真；远端为 `https://github.com/lifengss/ontology_platform.git`（gh CLI 未登录、`GH_TOKEN` 未设，但项目既有 temp GCM token 可用，`git ls-remote` 验证连通后再 push）。
 - **状态**：§100-§103 全部已 commit + push（待办清零）。安装器/补丁包未重建（仍听用户指令）。
+
+## §105 安装 AuditRotation 补丁：审计日志写失败降级＋按大小轮转（auth_audit，2026-12-17）
+- **用户指令**：安装 `packaging/dist/OntologyPlatform-Fix-AuditRotation-20261217.zip`。
+- **补丁内容**（同 CreateProject 包格式：README+SHA256SUMS+patch+files/+orig/，**2 个文件**）：
+  1. `backend/auth/__init__.py`：`audit()` 主写入包 try/except（写失败→warning+内存缓冲 `degraded_audit` 上限 1000 条，不击穿主流程、请求照常 401/403）；按大小轮转（单文件 ≥10MB `AUDIT_ROTATE_BYTES` → `os.replace` 归档 `auth_audit-<UTC ts>.json`）；归档按 mtime 保留 7 天（`AUDIT_RETENTION_DAYS`）；`list_audit()` 跨"当前文件+全部归档"合并读（新→旧，过滤须遍历全部归档防漏匹配）。背景：外网扫描器轰击下 `os.replace` 偶发 `PermissionError [WinError 5]` 穿出中间件变 500（本应 401）＋`auth_audit.json` 只增不减（实测 455KB 起）。
+  2. `backend/core/storage.py`：`JsonStore._read()` 对"文件不存在"容错（轮转 `os.replace` 移走文件的窗口内返回 `[]` 而非 `FileNotFoundError`）。
+- **冲突检查（三方比对，结论=可直接覆盖）**：`core/storage.py` 工作区==orig 基线（diff 0）；`auth/__init__.py` 工作区≠orig（工作区已含 P2-1 级联清理重构），**但 files/ 修复版已包含 P2-1**——files/ 与工作区差异仅为审计部分（新增轮转块+移除旧 audit/list_audit），delete_user 等其余逐字一致。与 §103 CreateProject 不同，本次覆盖无损、无需合并。README 前提"目标与生产版基线一致"经核对成立。
+- **安装**：备份 2 文件到临时目录（不进仓库）→ `files/` 覆盖 → 覆盖后 SHA256 与 SHA256SUMS 声明值一致（2/2）→ `py_compile` OK。
+- **验证（临时脚本 T1-T4 全过，验证后已删，现场还原）**：
+  - **V2 核心（真实 HTTP）**：临时起 uvicorn :8000，无 token 请求 `GET /api/projects` 连轰 4 次 → 全部 **401**（`UNAUTHORIZED`，非 500），`/health` 200。
+  - **T1 轮转**：撑 auth_audit 至 11.68MB → `audit()` 触发后自动归档 `auth_audit-<ts>.json`(11.68MB)＋当前文件重置 227B；跨文件读 `list_audit()` 归档历史与新记录均可见（**坑**：真实 auth_audit.json 是 JsonStore 写的 JSON 数组非 JSONL，桩造撑文件须同格式否则 json.load 解析失败被跳过——测试脚本坑，非补丁缺陷）。
+  - **T2 过期清理**：造 mtime 8 天前归档 → 触发一次写后自动删除。
+  - **T3/T4 降级与恢复**：mock 类级 `JsonStore.insert` 抛 `PermissionError` → `audit()` 不抛主流程、记录进 `degraded_audit`(1 条)；恢复写入后缓冲自动清空（**坑**：`_store()` 每次返回新实例，mock 实例属性不生效，须 mock 类方法）。
+  - **回归**：test_user_management + test_hf15 + test_rbac_tab_matrix + test_llm_user_isolation **23 passed**。
+  - 验证后停 :8000（恢复未监听）、删临时脚本、还原原 auth_audit.json 与验证归档。
+- **边界**：2 文件改动在工作区未提交（§104 之后新增改动，commit/push 听用户指令）。补丁包本身已含在 §104 提交（packaging/dist/）。
+
+## §106 前端 grant 编辑补齐：支持多条 + 项目/本体两级（纯前端，2026-12-17）
+- **用户指令**：权限模型评估（先评估别改）后，用户拍板「只把这条补齐即可：前端 grant 编辑支持多条 + 本体级 scope（后端已支持，纯前端补齐）。测试通过后封装一个补丁」。
+- **前置评估结论（已汇报，未改）**：系统实为三层权限（① 全局角色单选必填 ② 项目成员角色 per-project ③ grant 可多条 project/ontology scope）；"跨项目不同角色"已支持；"同项目多角色"不支持（grant 是"首个命中"覆盖语义非叠加，且 department/company 项目 D2 无成员名单）。用户只选低成本顺手项（前端补齐），未放开"同项目 write+review 叠加"。
+- **后端契约（已核实，无需改）**：`GrantIn`=`{scope:"project"|"ontology", target:str(1-128), level:"read"|"write"|"review"|"none"}`；`UserPatch.grants` 数组（`[]`=清空）；`PUT /users/{id}` 用 `exclude_unset=True`（不传 grants 不清空）；判定链 `effective_project_actions` 自上而下首个命中：admin→本体级 grant→项目级 grant→项目内角色/全局角色，`none` 命中=空动作集。
+- **前端改动（2 文件）**：
+  - **frontend/app.js**：用户表「资源级授权」列由内联单条输入框改为「N 条授权 ›」按钮（无授权显示"配置授权 ›"）；新增 `editGrants(id)` 弹窗（复用 `showModal`，多行 scope/target/level，target 用 `<datalist>` 给项目 ID+当前项目本体 ID 建议+允许手输，每行可删、底部「＋新增一行」）；新增 `saveGrants(id)`（收集非空行→`PUT {grants:[...]}`，空数组=清空）；改造 `saveAuthUser(id)` **只提交 role+department、不再传 grants**（消除旧逻辑"保存角色误清空其他授权"隐患，依赖后端 exclude_unset）。新增 `state.authUsers` 缓存供弹窗取数。
+  - **frontend/index.html**：用户表头 6 列→5 列（合并"项目授权/级别"为"资源级授权"），更新说明文案。
+- **验证**：
+  1. `node --check app.js` 通过。
+  2. 临时 pytest（验证后已删）模拟 `saveGrants` 多条格式 vs 后端契约，4 断言全过：①多条混合 scope（project+ontology）原样落库且 API 读回一致；②`grants=[]` 清空；③不传 grants 字段（对应存角色）不清空（exclude_unset）；④`level=none` 落库且判定链给空动作集。1 passed。
+  3. 回归 test_user_management **4 passed**。
+- **补丁封装**：`packaging/build_grant_patch.ps1`（纯 ASCII，复用 §101 manifest 驱动 install.ps1，只含 2 个 frontend 文件）→ `packaging/dist/OntologyPlatform-CodePatch-Grant-20261218.zip`（179.1 KB，5 entries：files/frontend/{app.js,index.html}+manifest.json+install.ps1+README-Grant补丁说明.md）。**端到端验证 PASS**：zip testzip 无坏项；manifest 2 文件字段齐全；解包文件==工作区==manifest 三方 SHA256 一致（2/2）；包内 install.ps1 与共享版逐字节一致（逻辑已在 §101/§102 验证）；模拟 install.ps1 对 HEAD 旧版判定两文件均 `[update]`（旧→新与源码一致）。
+- **坑位**：①旧 `saveAuthUser` 内联单条 grant 会**覆盖**该用户其他授权（含本体级）——本次拆分后由弹窗独占 grant 维护、表格保存不碰 grants，根治；②判定链是"**首个命中**"非叠加，同一资源既有 grant 又有角色时以 grant 为准（文档已在 README 注明，避免用户误以为可叠加）；③PS 5.1 内联复杂脚本有解析坑→写临时 .ps1 文件再跑（本次改用纯 Python 做端到端校验更稳）。
+- **边界**：2 个 frontend 文件 + packaging 新增（build_grant_patch.ps1/README/grant_patch/）在工作区**未提交**（commit/push 听用户指令）。注意：本补丁 app.js 是"含 grant 改动"的新版，与 §102 LLM 补丁包的 app.js（含 LLM 改动）**不同**——两者都改 app.js/index.html，装 LLM 补丁的机器再装本补丁时 install.ps1 按 SHA 对比只会 update 差异，但**逻辑上 LLM 前端改动与 grant 前端改动须共存**；当前工作区 app.js 已同时含两者（§102 LLM + §106 grant），故本补丁包 files/app.js 是超集，对已装 LLM 补丁的机器是安全的向前更新。**提醒：下次重建任何含 frontend 的补丁包须确认 app.js 已含 LLM+grant 两处改动，勿用旧版覆盖回退 LLM 隔离 UI。**

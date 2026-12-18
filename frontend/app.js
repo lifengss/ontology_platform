@@ -8261,10 +8261,11 @@ async function loadAuthUsers() {
     const deptOpts = depts.map(d => `<option value="${esc(d)}">${esc(d)}</option>`).join('');
     const j = await api('/api/auth/users?pageSize=200');
     const rows = j.data.items || [];
+    state.authUsers = rows;
     const labels = { viewer: '只读', modeler: '建模人', reviewer: '审核人', admin: '管理员' };
-    const levels = { read: '只读', write: '可写', review: '可审核', none: '显式拒绝' };
     $('authUserTableBody').innerHTML = rows.map(u => {
-      const g = (u.grants || []).find(x => x.scope === 'project') || {};
+      const gs = u.grants || [];
+      const gsum = gs.length ? `${gs.length} 条授权` : '配置授权';
       return `<tr class="border-t border-slate-700/40">
         <td class="py-2">${esc(u.username)}</td>
         <td><select id="role_${u.id}" class="bg-[#0f1627] border border-slate-700/60 rounded px-1 py-1">
@@ -8272,16 +8273,13 @@ async function loadAuthUsers() {
         </select></td>
         <td><select id="dept_${u.id}" class="bg-[#0f1627] border border-slate-700/60 rounded px-1 py-1 w-28">
           <option value="">（未分配）</option>${deptOpts}</select></td>
-        <td><input id="grantProject_${u.id}" class="bg-[#0f1627] border border-slate-700/60 rounded px-1 py-1 w-28" value="${esc(g.target || '')}" placeholder="项目 ID" /></td>
-        <td><select id="grantLevel_${u.id}" class="bg-[#0f1627] border border-slate-700/60 rounded px-1 py-1">
-          ${Object.keys(levels).map(l => `<option value="${l}" ${l === (g.level || 'read') ? 'selected' : ''}>${levels[l]}</option>`).join('')}
-        </select></td>
+        <td><button class="btn secondary text-xs" title="资源级授权（项目/本体，可多条）" onclick="editGrants('${u.id}')">${gsum} ›</button></td>
         <td><button class="btn secondary" onclick="saveAuthUser('${u.id}')">保存</button>
           <button class="btn secondary mr-1" onclick="toggleAuthUser('${u.id}', ${u.disabled ? 'true' : 'false'})">${u.disabled ? '恢复' : '禁用'}</button>
           <button class="btn secondary mr-1" onclick="deleteAuthUser('${u.id}')">删除</button>
         </td>
       </tr>`;
-    }).join('') || `<tr><td colspan="6" class="text-slate-500 py-3">暂无用户</td></tr>`;
+    }).join('') || `<tr><td colspan="5" class="text-slate-500 py-3">暂无用户</td></tr>`;
     // 回填部门下拉选中值
     rows.forEach(u => {
       const sel = $('dept_' + u.id);
@@ -8307,15 +8305,95 @@ function authDepartmentOptions() {
 async function saveAuthUser(id) {
   const role = $('role_' + id).value;
   const dept = $('dept_' + id) ? $('dept_' + id).value : '';
-  const target = $('grantProject_' + id).value.trim();
-  const level = $('grantLevel_' + id).value;
-  const grants = target ? [{ scope: 'project', target, level }] : [];
+  // 注意：只提交 role+department，不传 grants（后端 PUT 用 exclude_unset，
+  // 不传即不动授权）。资源级授权改由「授权」弹窗单独维护，避免这里覆盖其他授权。
   try {
-    await api('/api/auth/users/' + id, { method: 'PUT', body: JSON.stringify({ role, grants, department: dept }) });
-    toast('授权已保存，目标用户无需重新登录即生效', 'ok');
+    await api('/api/auth/users/' + id, { method: 'PUT', body: JSON.stringify({ role, department: dept }) });
+    toast('已保存（角色/部门即时生效，无需重新登录）', 'ok');
     await loadAuthUsers();
     await loadAuthAudit();
   } catch (e) { toast('保存失败：' + e.message, 'err'); }
+}
+
+// ---- 资源级授权（grant）管理弹窗：支持多条 + 项目/本体两级 scope ----
+const GRANT_LEVEL_LABELS = { read: '只读', write: '可写', review: '可审核', none: '显式拒绝' };
+
+function _grantTargetOptions() {
+  // 生成 datalist：项目 ID + 本体 ID（当前项目），供 target 下拉建议，同时允许手输。
+  const opts = [];
+  (state.projects || []).forEach(p => opts.push({ id: p.id, name: p.name || p.id, scope: 'project' }));
+  (state.ontologies || []).forEach(o => opts.push({ id: o.id, name: o.name || o.id, scope: 'ontology' }));
+  return opts;
+}
+
+function _grantRowHtml(g) {
+  g = g || {};
+  const opts = _grantTargetOptions();
+  const listId = 'grantTargets';
+  const targetOpts = opts.map(o => `<option value="${esc(o.id)}" label="${esc(o.name)}"></option>`).join('');
+  return `<tr class="border-t border-slate-700/40 align-middle">
+    <td class="py-1"><select class="g-scope bg-[#0f1627] border border-slate-700/60 rounded px-1 py-1" onchange="this.closest('tr').querySelector('.g-target').placeholder = this.value === 'ontology' ? '本体 ID' : '项目 ID'">
+      <option value="project" ${g.scope === 'project' ? 'selected' : ''}>项目</option>
+      <option value="ontology" ${g.scope === 'ontology' ? 'selected' : ''}>本体</option>
+    </select></td>
+    <td class="py-1"><input class="g-target w-full bg-[#0f1627] border border-slate-700/60 rounded px-1 py-1" list="${listId}" placeholder="${g.scope === 'ontology' ? '本体 ID' : '项目 ID'}" value="${esc(g.target || '')}" /></td>
+    <td class="py-1"><select class="g-level bg-[#0f1627] border border-slate-700/60 rounded px-1 py-1">
+      ${Object.keys(GRANT_LEVEL_LABELS).map(l => `<option value="${l}" ${l === (g.level || 'read') ? 'selected' : ''}>${GRANT_LEVEL_LABELS[l]}</option>`).join('')}
+    </select></td>
+    <td class="py-1 text-center"><button class="btn secondary text-xs" title="删除该行" onclick="this.closest('tr').remove()">✕</button></td>
+  </tr>`;
+}
+
+function editGrants(id) {
+  const u = (state.authUsers || []).find(x => x.id === id);
+  if (!u) return;
+  const grants = u.grants || [];
+  const rows = grants.length ? grants.map(_grantRowHtml).join('') : _grantRowHtml(null);
+  const targetOpts = _grantTargetOptions().map(o => `<option value="${esc(o.id)}" label="${esc(o.name)}"></option>`).join('');
+  const content =
+    `<div class="text-xs text-slate-400 mb-3">资源级授权：可配多条，按「本体 &gt; 项目」优先级取首个命中；「显式拒绝」= 不授权。target 可从下拉选择（项目/本体）或手输 ID。</div>
+     <datalist id="grantTargets">${targetOpts}</datalist>
+     <table class="w-full text-xs">
+       <thead><tr class="text-slate-400">
+         <th class="text-left py-1 w-20">范围</th><th class="text-left py-1">目标 ID</th><th class="text-left py-1 w-24">级别</th><th class="w-8"></th>
+       </tr></thead>
+       <tbody id="grantEditRows">${rows}</tbody>
+     </table>
+     <div class="mt-3 flex gap-2">
+       <button class="btn secondary text-xs" onclick="grantAddRow()">＋ 新增一行</button>
+     </div>
+     <div class="mt-4 flex gap-2 justify-end">
+       <button class="btn secondary" onclick="closeModal()">取消</button>
+       <button class="btn" onclick="saveGrants('${esc(id)}')">保存授权</button>
+     </div>`;
+  showModal(`授权：${esc(u.username)}`, content);
+}
+
+function grantAddRow() {
+  const tbody = $('grantEditRows');
+  if (tbody) tbody.insertAdjacentHTML('beforeend', _grantRowHtml(null));
+}
+
+async function saveGrants(id) {
+  const rows = document.querySelectorAll('#grantEditRows tr');
+  const grants = [];
+  for (const tr of rows) {
+    const target = (tr.querySelector('.g-target').value || '').trim();
+    if (!target) continue; // 跳过空行
+    grants.push({
+      scope: tr.querySelector('.g-scope').value,
+      target,
+      level: tr.querySelector('.g-level').value,
+    });
+  }
+  // grants 传数组（含空数组=清空）；后端 PUT exclude_unset，显式传 [] 即清空
+  try {
+    await api('/api/auth/users/' + id, { method: 'PUT', body: JSON.stringify({ grants }) });
+    toast(grants.length ? `已保存 ${grants.length} 条授权，目标用户无需重新登录即生效` : '已清空该用户全部资源级授权', 'ok');
+    closeModal();
+    await loadAuthUsers();
+    await loadAuthAudit();
+  } catch (e) { toast('保存授权失败：' + e.message, 'err'); }
 }
 
 async function toggleAuthUser(id, disabled) {

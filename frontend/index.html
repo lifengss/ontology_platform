@@ -1716,11 +1716,11 @@
           <div class="text-sm font-semibold">用户与角色授权</div>
           <button class="btn secondary" onclick="loadAuthUsers()">刷新</button>
         </div>
-        <div class="text-xs text-slate-500 mb-2">角色调整即时生效（无需重新登录）；资源级授权按项目 ID 生效，选择「显式拒绝」即不授权。</div>
+        <div class="text-xs text-slate-500 mb-2">角色调整即时生效（无需重新登录）。资源级授权支持多条、按项目/本体两级生效：点「N 条授权 ›」配置；「显式拒绝」= 不授权。</div>
         <div class="overflow-auto">
           <table class="w-full text-xs">
             <thead><tr class="text-slate-400">
-              <th class="text-left py-2">账号</th><th>角色</th><th>部门</th><th>项目授权</th><th>级别</th><th>操作</th>
+              <th class="text-left py-2">账号</th><th>角色</th><th>部门</th><th>资源级授权</th><th>操作</th>
             </tr></thead>
             <tbody id="authUserTableBody"></tbody>
           </table>

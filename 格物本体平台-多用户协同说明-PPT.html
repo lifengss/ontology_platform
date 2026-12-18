@@ -1,0 +1,913 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>格物企业业务本体平台 · 多用户协同能力说明（渠道部沟通版）</title>
+<style>
+:root{
+  --blue:#1a56a8; --blue-d:#0e3a75; --blue-l:#e8f0fb; --blue-m:#3f7bc4;
+  --teal:#0e7c66; --teal-l:#e3f4f0;
+  --amber:#b47b0e; --amber-l:#fdf4e0;
+  --red:#b3362b; --red-l:#fbeae8;
+  --gray:#5a6572; --gray-l:#f2f4f7; --line:#d8dee6;
+  --ink:#202832; --ink2:#4a5563;
+}
+*{margin:0;padding:0;box-sizing:border-box;}
+body{font-family:"Microsoft YaHei","PingFang SC","Segoe UI",sans-serif;background:#3a4250;color:var(--ink);padding:24px 0;}
+.deck{max-width:1280px;margin:0 auto;}
+.slide{width:1280px;height:720px;margin:0 auto 28px;background:#fff;position:relative;overflow:hidden;
+  box-shadow:0 6px 24px rgba(0,0,0,.35);page-break-after:always;
+  display:flex;flex-direction:column;}
+.slide::after{content:attr(data-num);position:absolute;right:22px;bottom:14px;font-size:12px;color:#9aa5b1;}
+.slide .tag{position:absolute;left:0;top:0;right:0;height:6px;background:linear-gradient(90deg,var(--blue),var(--teal));}
+.hd{padding:30px 48px 10px;}
+.hd .kicker{font-size:13px;color:var(--blue);letter-spacing:2px;font-weight:600;margin-bottom:6px;}
+.hd h1{font-size:27px;color:var(--ink);font-weight:700;line-height:1.3;}
+.hd .sub{font-size:13.5px;color:var(--ink2);margin-top:7px;line-height:1.6;}
+.bd{flex:1;padding:10px 48px 26px;display:flex;flex-direction:column;min-height:0;}
+.ft{position:absolute;left:48px;bottom:14px;font-size:11.5px;color:#9aa5b1;}
+/* cover */
+.cover{background:linear-gradient(135deg,#0d2b52 0%,#123c74 55%,#0e5a63 100%);color:#fff;justify-content:center;}
+.cover .inner{padding:0 80px;}
+.cover .badge{display:inline-block;border:1px solid rgba(255,255,255,.5);border-radius:999px;padding:5px 18px;font-size:13px;letter-spacing:3px;margin-bottom:26px;}
+.cover h1{font-size:44px;line-height:1.25;font-weight:700;}
+.cover h2{font-size:21px;font-weight:400;color:#bcd4ef;margin-top:14px;line-height:1.5;}
+.cover .meta{margin-top:52px;display:flex;gap:0;border-top:1px solid rgba(255,255,255,.25);padding-top:20px;font-size:13.5px;color:#c9d8ee;}
+.cover .meta div{padding-right:34px;margin-right:34px;border-right:1px solid rgba(255,255,255,.25);}
+.cover .meta div:last-child{border-right:none;}
+.cover .meta b{display:block;font-size:11px;letter-spacing:2px;color:#8fb0d8;margin-bottom:5px;font-weight:600;}
+/* generic */
+.cols{display:flex;gap:18px;}
+.col{flex:1;min-width:0;}
+.card{border:1px solid var(--line);border-radius:10px;padding:14px 16px;background:#fff;}
+.card h3{font-size:15px;color:var(--blue-d);font-weight:700;margin-bottom:8px;}
+.card p,.card li{font-size:13px;color:var(--ink2);line-height:1.65;}
+.card ul{padding-left:16px;}
+.pill{display:inline-block;border-radius:999px;padding:2px 10px;font-size:11.5px;font-weight:600;}
+.p-b{background:var(--blue-l);color:var(--blue);}
+.p-t{background:var(--teal-l);color:var(--teal);}
+.p-a{background:var(--amber-l);color:var(--amber);}
+.p-r{background:var(--red-l);color:var(--red);}
+.p-g{background:var(--gray-l);color:var(--gray);}
+table.tb{width:100%;border-collapse:collapse;font-size:12.5px;}
+.tb th{background:var(--blue-d);color:#fff;text-align:left;padding:7px 10px;font-weight:600;}
+.tb td{border-bottom:1px solid var(--line);padding:7px 10px;color:var(--ink2);line-height:1.5;vertical-align:top;}
+.tb tr:nth-child(even) td{background:#f8fafc;}
+.note{font-size:12px;color:var(--gray);line-height:1.6;background:var(--gray-l);border-left:3px solid var(--line);padding:8px 12px;border-radius:0 8px 8px 0;margin-top:12px;}
+.kpi{display:flex;gap:14px;flex-wrap:wrap;}
+.kpi .k{flex:1;min-width:150px;background:var(--blue-l);border-radius:10px;padding:12px 14px;}
+.kpi .k b{display:block;font-size:22px;color:var(--blue-d);font-weight:700;}
+.kpi .k span{font-size:12px;color:var(--ink2);}
+/* flow svg */
+svg .nd{fill:#fff;stroke:var(--blue-m);stroke-width:1;}
+svg .nd-t{fill:var(--blue-d);stroke:var(--blue);stroke-width:1.2;}
+svg .nd-p{fill:var(--teal-l);stroke:var(--teal);stroke-width:1.2;}
+svg .nd-r{fill:var(--red-l);stroke:var(--red);stroke-width:1;}
+svg .nd-a{fill:var(--amber-l);stroke:var(--amber);stroke-width:1.2;}
+svg .nd-g{fill:var(--gray-l);stroke:var(--gray);stroke-width:1;}
+svg text{font-family:"Microsoft YaHei",sans-serif;}
+svg .t1{font-size:13px;font-weight:700;fill:var(--ink);}
+svg .t2{font-size:11px;fill:var(--ink2);}
+svg .t3{font-size:10.5px;fill:var(--gray);}
+svg .lw{font-size:11.5px;font-weight:700;fill:var(--blue-d);}
+svg .arr{fill:none;stroke:var(--blue-m);stroke-width:1.4;}
+svg .arr-d{fill:none;stroke:var(--red);stroke-width:1.2;stroke-dasharray:4 3;}
+</style>
+</head>
+<body>
+<div class="deck">
+
+<!-- ============ S1 封面 ============ -->
+<section class="slide cover" data-num="1">
+  <div class="inner">
+    <span class="badge">GEWU ONTOLOGY PLATFORM</span>
+    <h1>格物企业业务本体平台<br>多用户协同能力说明</h1>
+    <h2>不同成员如何协作同一个项目、同一个本体 · 变更会签与审批 · 数据隔离边界<br>—— 面向渠道部的多用户协同沟通材料（含变更流程图）</h2>
+    <div class="meta">
+      <div><b>平台版本</b>v2.0.1（23 项功能增补 + 服务账号 / 用户级 LLM 隔离）</div>
+      <div><b>编制</b>智能化转型部 · AI COE</div>
+      <div><b>日期</b>2026-12-18</div>
+      <div><b>密级</b>内部使用</div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ S2 目录 ============ -->
+<section class="slide" data-num="2">
+  <div class="tag"></div>
+  <div class="hd"><div class="kicker">CONTENTS</div><h1>目录</h1></div>
+  <div class="bd">
+    <div class="cols">
+      <div class="col">
+        <table class="tb">
+          <tr><th style="width:34px">章节</th><th>内容</th></tr>
+          <tr><td>01</td><td>平台协同全景：四层判定 + 五大协同机制</td></tr>
+          <tr><td>02</td><td>角色与权限体系：全局角色 × 项目内角色 × 判定链</td></tr>
+          <tr><td>03</td><td>协作同一个项目：五泳道流程图 + 可见性三级</td></tr>
+          <tr><td>04</td><td>协作同一个本体：共享等级 + 并发控制 + 数据隔离</td></tr>
+          <tr><td>05</td><td>变更审批流程图：变更单 + 自审豁免（回应问题③）</td></tr>
+          <tr><td>06</td><td>跨本体会签的组织架构：对齐 / 融合（回应问题③④）</td></tr>
+        </table>
+      </div>
+      <div class="col">
+        <table class="tb">
+          <tr><th style="width:34px">章节</th><th>内容</th></tr>
+          <tr><td>07</td><td>多人建模一致性：同名检测 / 版本 / 影响面（⑧⑨⑩）</td></tr>
+          <tr><td>08</td><td>编辑权限颗粒度：现状与替代约束（⑤）</td></tr>
+          <tr><td>09</td><td>普通使用者接入 MCP：服务账号方案（⑦）</td></tr>
+          <tr><td>10</td><td>跨部门数据供给与字段责任（⑪⑫⑬⑭①⑥）</td></tr>
+          <tr><td>11</td><td>全量审计留痕 + 渠道部 14 问回应总表</td></tr>
+          <tr><td>12</td><td>使用方式：组织架构对齐（角色配置 / 分工约定 / 自动通告 / 接入节奏）</td></tr>
+          <tr><td>13</td><td>平台侧补充：企业级协同的 8 个额外问题与路线图</td></tr>
+        </table>
+      </div>
+    </div>
+    <div class="note">阅读提示：<span class="pill p-b">●</span> 平台已有机制　<span class="pill p-a">◐</span> 部分覆盖 / 有边界　<span class="pill p-r">○</span> 平台不承载（组织治理机制，需部门共建）——本材料对每条渠道部问题均给出平台能力边界，不回避 ○ 项。</div>
+  </div>
+  <div class="ft">格物企业业务本体平台 · 多用户协同能力说明</div>
+</section>
+
+<!-- ============ S3 协同全景 ============ -->
+<section class="slide" data-num="3">
+  <div class="tag"></div>
+  <div class="hd"><div class="kicker">01 · OVERVIEW</div><h1>平台协同全景：一次请求要过的四层判定</h1>
+  <div class="sub">多用户协同的本质 = 每个请求在每一层都被独立判定，任何一层不通过即被拦截（404 不泄露存在性 / 403 无动作权限），全程审计。</div></div>
+  <div class="bd">
+    <div class="cols" style="flex:1;min-height:0;">
+      <div class="col" style="flex:1.25;display:flex;flex-direction:column;gap:10px;">
+        <div class="card" style="border-left:4px solid var(--blue);">
+          <h3>① 身份层 <span class="pill p-b">谁</span></h3>
+          <p>人类用户：JWT 登录态（8h、改密即失效、5 次失败锁定）；机器：MCP 服务账号 token（sha256、可过期/吊销）。LLM 凭据按用户双层隔离（我的 key &gt; 平台默认）。</p>
+        </div>
+        <div class="card" style="border-left:4px solid var(--teal);">
+          <h3>② 项目层 <span class="pill p-t">哪个项目</span></h3>
+          <p>项目可见性三级 <b>private / department / company</b>：私有=owner+显式成员；部门级=同部门自动只读；公司级=全员自动只读。跨范围访问 → 404「项目不存在」。</p>
+        </div>
+        <div class="card" style="border-left:4px solid var(--amber);">
+          <h3>③ 资源层 <span class="pill p-a">哪个本体/数据</span></h3>
+          <p>本体共享四级 private / project / department / public（只授 schema 读）；实例跨共享范围不可见（INV-2）；上传型实例内容按上传者+显式开放控制。</p>
+        </div>
+        <div class="card" style="border-left:4px solid var(--red);">
+          <h3>④ 动作层 <span class="pill p-r">能做什么</span></h3>
+          <p>有效动作判定链：<b>平台 admin → 本体级 grant → 项目级 grant → 项目内角色（project_admin &gt; editor &gt; viewer）</b>，取首个命中。共享只授读，写必须显式授权。</p>
+        </div>
+      </div>
+      <div class="col">
+        <div class="card" style="height:100%;">
+          <h3>五大协同机制（后文展开）</h3>
+          <ul>
+            <li><b>变更单审批</b>：兼容变更自动发布，不兼容变更走审批单（自审禁令+豁免边界）</li>
+            <li><b>跨本体对齐/融合会签</b>：所有源本体 owner 会签、一票否决、缺位代签</li>
+            <li><b>实例候选审批</b>：preview→候选→SHACL 校验→approve 落库，review 角色专审</li>
+            <li><b>数据健康度 + 本体对齐</b>：四维评分、同名/同源概率推断、冲突提示</li>
+            <li><b>append-only 审计</b>：who/when/what/before/after，只读无删除接口</li>
+          </ul>
+          <div class="note" style="margin-top:auto;">版本口径：v2.0.1 已落地 MCP 服务账号、项目三级可见性+成员管理、变更单自审豁免、LLM 用户级隔离；存量未确认项目按旧口径双跑，逐个确认后切换。</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="ft">格物企业业务本体平台 · 多用户协同能力说明</div>
+</section>
+
+<!-- ============ S4 角色体系 ============ -->
+<section class="slide" data-num="4">
+  <div class="tag"></div>
+  <div class="hd"><div class="kicker">02 · ROLES</div><h1>角色与权限体系：两层角色 + 一条判定链</h1>
+  <div class="sub">全局角色管「平台级能力」，项目内角色管「项目内数据与动作」——同一用户在不同项目可拥有不同角色（GitLab 式模型）。</div></div>
+  <div class="bd">
+    <div class="cols">
+      <div class="col">
+        <div class="card" style="margin-bottom:14px;">
+          <h3>全局角色（平台级）</h3>
+          <table class="tb">
+            <tr><th>角色</th><th>动作</th><th>管什么</th></tr>
+            <tr><td><b>admin</b></td><td>read/write/review/admin</td><td>用户管理、审计、任意项目兜底</td></tr>
+            <tr><td><b>modeler</b></td><td>read/write</td><td>建模、导入、能力（进项目后按项目角色生效）</td></tr>
+            <tr><td><b>reviewer</b></td><td>read/review</td><td>变更单审批、实例候选审批</td></tr>
+            <tr><td><b>viewer</b></td><td>read</td><td>浏览可见项目、问数、查图谱</td></tr>
+          </table>
+        </div>
+        <div class="card">
+          <h3>项目内角色（项目级）</h3>
+          <table class="tb">
+            <tr><th>角色</th><th>获得方式</th></tr>
+            <tr><td><b>project_admin</b></td><td>创建人自动；私有项目可指派</td></tr>
+            <tr><td><b>editor</b></td><td>仅私有项目显式指派</td></tr>
+            <tr><td><b>viewer</b></td><td>私有显式指派 / 部门级同部门自动 / 公司级全员自动</td></tr>
+          </table>
+        </div>
+      </div>
+      <div class="col">
+        <div class="card" style="height:100%;">
+          <h3>有效动作判定链（自上而下取首个命中）</h3>
+          <svg viewBox="0 0 560 430" width="100%" role="img" aria-label="有效动作判定链">
+            <defs><marker id="a1" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+            <rect class="nd-t" x="80" y="10" width="400" height="52" rx="9"/>
+            <text class="t1" x="280" y="30" text-anchor="middle" fill="#fff">① 平台 admin？</text>
+            <text class="t2" x="280" y="48" text-anchor="middle" fill="#bcd4ef">是 → 全部动作（操作留审计）</text>
+            <path class="arr" d="M280 62 V96" marker-end="url(#a1)"/><text class="t3" x="290" y="84">否</text>
+            <rect class="nd" x="80" y="100" width="400" height="52" rx="9"/>
+            <text class="t1" x="280" y="120" text-anchor="middle">② 本体级 grant 命中？</text>
+            <text class="t2" x="280" y="138" text-anchor="middle">是 → 按 grant（read/write/review/none=拒绝）</text>
+            <path class="arr" d="M280 152 V186" marker-end="url(#a1)"/><text class="t3" x="290" y="204">否</text>
+            <rect class="nd" x="80" y="190" width="400" height="52" rx="9"/>
+            <text class="t1" x="280" y="210" text-anchor="middle">③ 项目级 grant 命中？</text>
+            <text class="t2" x="280" y="228" text-anchor="middle">是 → 按 grant</text>
+            <path class="arr" d="M280 242 V276" marker-end="url(#a1)"/><text class="t3" x="290" y="294">否</text>
+            <rect class="nd-p" x="80" y="280" width="400" height="52" rx="9"/>
+            <text class="t1" x="280" y="300" text-anchor="middle">④ 项目内角色 → 动作映射</text>
+            <text class="t2" x="280" y="318" text-anchor="middle">project_admin=read+write+review ｜ editor=read+write ｜ viewer=read</text>
+            <path class="arr" d="M280 332 V366" marker-end="url(#a1)"/>
+            <rect class="nd-r" x="80" y="370" width="400" height="50" rx="9"/>
+            <text class="t1" x="280" y="390" text-anchor="middle">⑤ 均未命中（legacy 项目/无项目）</text>
+            <text class="t2" x="280" y="408" text-anchor="middle">回退全局角色；仍无 → 403</text>
+          </svg>
+        </div>
+      </div>
+    </div>
+    <div class="note">行为边界（回应问题②）：谁有权发起变更 = 在本体上有 schema 写权限者（owner / 项目内 editor·project_admin / 显式 grant）；「组织上谁该改」由变更单审批 + 会签约束（见 05/06 章）。</div>
+  </div>
+  <div class="ft">格物企业业务本体平台 · 多用户协同能力说明</div>
+</section>
+
+<!-- ============ S5 同项目协作泳道图 ============ -->
+<section class="slide" data-num="5">
+  <div class="tag"></div>
+  <div class="hd"><div class="kicker">03 · COLLABORATION</div><h1>协作同一个项目：五条泳道全流程（回应问题①）</h1>
+  <div class="sub">建模、审核、只读问数、机器接入在同一项目内并行——每条泳道只做自己角色允许的动作。</div></div>
+  <div class="bd" style="padding:0 48px 18px;">
+    <svg viewBox="0 0 1180 545" width="100%" role="img" aria-label="同项目协作泳道图">
+      <defs><marker id="a2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+      <rect x="10" y="38" width="118" height="492" fill="#f5f8fc" stroke="#d8dee6"/>
+      <rect x="128" y="38" width="1042" height="492" fill="#fff" stroke="#d8dee6"/>
+      <line x1="128" y1="38" x2="128" y2="530" stroke="#d8dee6"/>
+      <line x1="10" y1="136" x2="1170" y2="136" stroke="#d8dee6"/>
+      <line x1="10" y1="234" x2="1170" y2="234" stroke="#d8dee6"/>
+      <line x1="10" y1="332" x2="1170" y2="332" stroke="#d8dee6"/>
+      <line x1="10" y1="430" x2="1170" y2="430" stroke="#d8dee6"/>
+      <text class="lw" x="69" y="72" text-anchor="middle">建模人 A</text><text class="t3" x="69" y="90" text-anchor="middle">project_admin</text>
+      <text class="lw" x="69" y="170" text-anchor="middle">建模人 B</text><text class="t3" x="69" y="188" text-anchor="middle">editor（被邀）</text>
+      <text class="lw" x="69" y="268" text-anchor="middle">审核人</text><text class="t3" x="69" y="286" text-anchor="middle">reviewer</text>
+      <text class="lw" x="69" y="366" text-anchor="middle">只读使用者</text><text class="t3" x="69" y="384" text-anchor="middle">viewer</text>
+      <text class="lw" x="69" y="464" text-anchor="middle">AI 平台</text><text class="t3" x="69" y="482" text-anchor="middle">服务账号</text>
+      <text class="t3" x="150" y="26">① 建项目/建模</text><line x1="336" y1="42" x2="336" y2="526" stroke="#eef1f5"/>
+      <text class="t3" x="356" y="26">② 协同建模/数据</text><line x1="576" y1="42" x2="576" y2="526" stroke="#eef1f5"/>
+      <text class="t3" x="596" y="26">③ 变更/审批</text><line x1="810" y1="42" x2="810" y2="526" stroke="#eef1f5"/>
+      <text class="t3" x="830" y="26">④ 消费/问数</text>
+      <rect class="nd-t" x="150" y="64" width="168" height="56" rx="8"/>
+      <text class="t1" x="234" y="84" text-anchor="middle" fill="#fff">创建项目（选可见性）</text><text class="t2" x="234" y="104" text-anchor="middle" fill="#bcd4ef">创建人=owner=project_admin</text>
+      <path class="arr" d="M318 92 H348" marker-end="url(#a2)"/>
+      <rect class="nd" x="352" y="64" width="204" height="56" rx="8"/>
+      <text class="t1" x="454" y="84" text-anchor="middle">建模实体 A（维保成本对象）</text><text class="t2" x="454" y="104" text-anchor="middle">新建本体默认 private</text>
+      <path class="arr" d="M556 92 H588" marker-end="url(#a2)"/>
+      <rect class="nd" x="592" y="64" width="200" height="56" rx="8"/>
+      <text class="t1" x="692" y="84" text-anchor="middle">提交变更：兼容→自动发布</text><text class="t2" x="692" y="104" text-anchor="middle">不兼容→生成审批单 pending</text>
+      <path class="arr" d="M792 92 H824" marker-end="url(#a2)"/>
+      <rect class="nd" x="828" y="64" width="160" height="56" rx="8"/>
+      <text class="t1" x="908" y="84" text-anchor="middle">发布后</text><text class="t2" x="908" y="104" text-anchor="middle">对可见成员生效</text>
+      <path class="arr-d" d="M234 120 V162" marker-end="url(#a2)"/><text class="t3" x="242" y="146">邀请进项目</text>
+      <rect class="nd-g" x="150" y="166" width="168" height="56" rx="8"/>
+      <text class="t1" x="234" y="186" text-anchor="middle" fill="#5a6572">被 A 邀为 editor</text><text class="t2" x="234" y="206" text-anchor="middle">POST /projects/{id}/members</text>
+      <path class="arr" d="M318 194 H348" marker-end="url(#a2)"/>
+      <rect class="nd" x="352" y="166" width="204" height="56" rx="8"/>
+      <text class="t1" x="454" y="186" text-anchor="middle">建模实体 B（采购计划对象）</text><text class="t2" x="454" y="206" text-anchor="middle">同项目可建多个本体；也可共建同一本体</text>
+      <path class="arr" d="M556 194 H588" marker-end="url(#a2)"/>
+      <rect class="nd-a" x="592" y="166" width="200" height="56" rx="8"/>
+      <text class="t1" x="692" y="186" text-anchor="middle">并发改同一对象？</text><text class="t2" x="692" y="206" text-anchor="middle">乐观锁：updated_at 不一致→409 刷新重试</text>
+      <path class="arr" d="M454 222 V262" marker-end="url(#a2)"/><text class="t3" x="462" y="248">上传实例→候选（A/B 均可）</text>
+      <rect class="nd-p" x="592" y="264" width="200" height="56" rx="8"/>
+      <text class="t1" x="692" y="284" text-anchor="middle">审批变更单 approve/reject</text><text class="t2" x="692" y="304" text-anchor="middle">需 review 动作；不能审自己提交的</text>
+      <path class="arr" d="M792 292 H824" marker-end="url(#a2)"/>
+      <rect class="nd-p" x="828" y="264" width="160" height="56" rx="8"/>
+      <text class="t1" x="908" y="284" text-anchor="middle">审批实例候选</text><text class="t2" x="908" y="304" text-anchor="middle">SHACL 校验通过才落库</text>
+      <path class="arr" d="M908 320 V362" marker-end="url(#a2)"/><text class="t3" x="916" y="346">导入成功</text>
+      <rect class="nd" x="828" y="366" width="160" height="56" rx="8"/>
+      <text class="t1" x="908" y="386" text-anchor="middle">NL 问数 / 图谱浏览</text><text class="t2" x="908" y="406" text-anchor="middle">仅可见项目；实例按共享范围</text>
+      <path class="arr" d="M908 422 V462" marker-end="url(#a2)"/><text class="t3" x="916" y="446">发布后</text>
+      <rect class="nd-a" x="828" y="466" width="160" height="56" rx="8"/>
+      <text class="t1" x="908" y="486" text-anchor="middle">持 token 调 MCP 工具</text><text class="t2" x="908" y="506" text-anchor="middle">仅已发布本体；scope 收窄</text>
+      <path class="arr" d="M988 494 H1016" marker-end="url(#a2)"/>
+      <rect class="nd-g" x="1020" y="466" width="132" height="56" rx="8"/>
+      <text class="t1" x="1086" y="486" text-anchor="middle" fill="#5a6572">审计留痕</text><text class="t2" x="1086" y="506" text-anchor="middle">actor=mcp:&lt;name&gt;</text>
+    </svg>
+  </div>
+  <div class="ft">格物企业业务本体平台 · 多用户协同能力说明</div>
+</section>
+
+<!-- ============ S6 可见性三级 + 成员治理 ============ -->
+<section class="slide" data-num="6">
+  <div class="tag"></div>
+  <div class="hd"><div class="kicker">03 · VISIBILITY</div><h1>项目可见性三级 + 成员治理（回应问题⑥）</h1>
+  <div class="sub">建项目时选可见性，决定「谁自动看得到」；私有项目用成员名单精确控制「谁能进来、进来是什么角色」。</div></div>
+  <div class="bd">
+    <div class="cols" style="margin-bottom:14px;">
+      <div class="col"><div class="card" style="border-top:4px solid var(--blue);height:100%;">
+        <h3><span class="pill p-b">private 私有</span> <span class="t3" style="font-weight:400">默认</span></h3>
+        <ul><li>仅 owner + 显式成员可见</li><li>成员可带角色：project_admin / editor / viewer</li><li>可跨部门邀请（部门只是属性，不是边界）</li><li>需要精确控制时的首选</li></ul>
+      </div></div>
+      <div class="col"><div class="card" style="border-top:4px solid var(--teal);height:100%;">
+        <h3><span class="pill p-t">department 部门级</span></h3>
+        <ul><li>创建人 = project_admin</li><li>同部门其他登录用户 = 自动 viewer（只读）</li><li>跨部门用户 → 404 不可见</li><li>适合：部门内多业务线共建 + 全部门问数</li></ul>
+      </div></div>
+      <div class="col"><div class="card" style="border-top:4px solid var(--amber);height:100%;">
+        <h3><span class="pill p-a">company 公司级</span></h3>
+        <ul><li>创建人 = project_admin</li><li>全体登录用户 = 自动 viewer（只读）</li><li>适合：公共模板库、基础口径库</li><li>写操作仍须显式加成员提权</li></ul>
+      </div></div>
+    </div>
+    <div class="cols" style="flex:1;min-height:0;">
+      <div class="col">
+        <div class="card" style="height:100%;">
+          <h3>成员治理操作（仅 project_admin / 平台 admin）</h3>
+          <table class="tb">
+            <tr><th>操作</th><th>接口</th><th>约束与审计</th></tr>
+            <tr><td>添加成员（私有）</td><td>POST /projects/{id}/members</td><td>校验用户存在 · project_member_grant</td></tr>
+            <tr><td>移除成员</td><td>DELETE /projects/{id}/members/{user}</td><td>owner 不可移除（先转移） · project_member_revoke</td></tr>
+            <tr><td>转移 owner（交接）</td><td>PATCH /projects/{id}/owner</td><td>原 owner 降为 editor · project_owner_transfer</td></tr>
+            <tr><td>变更可见性等级</td><td>PATCH /projects/{id}</td><td>即时生效 · project_visibility_change</td></tr>
+            <tr><td>删除用户</td><td>用户管理</td><td>级联清理所有项目 members 名单</td></tr>
+          </table>
+        </div>
+      </div>
+      <div class="col">
+        <div class="card" style="height:100%;">
+          <h3>可见性矩阵（谁在哪个项目里是什么角色）</h3>
+          <table class="tb">
+            <tr><th>身份</th><th>私有</th><th>部门级</th><th>公司级</th></tr>
+            <tr><td>创建人（owner）</td><td>project_admin</td><td>project_admin</td><td>project_admin</td></tr>
+            <tr><td>显式成员 editor</td><td>editor（读+写）</td><td>—</td><td>—</td></tr>
+            <tr><td>显式成员 viewer</td><td>viewer（只读）</td><td>—</td><td>—</td></tr>
+            <tr><td>同部门其他用户</td><td><b style="color:var(--red)">404</b></td><td>viewer 自动</td><td>viewer 自动</td></tr>
+            <tr><td>跨部门用户</td><td><b style="color:var(--red)">404</b></td><td><b style="color:var(--red)">404</b></td><td>viewer 自动</td></tr>
+          </table>
+          <div class="note">「加共享人」入口 = 私有项目的成员面板。部门级/公司级项目要把范围外某人提为可写时：将项目调为私有后加成员，或对该本体单独设 project 级共享（shared_with，仅 schema 只读）。</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="ft">格物企业业务本体平台 · 多用户协同能力说明</div>
+</section>
+
+<!-- ============ S7 同本体协作 ============ -->
+<section class="slide" data-num="7">
+  <div class="tag"></div>
+  <div class="hd"><div class="kicker">04 · ONTOLOGY</div><h1>协作同一个本体：不同人建不同实体，数据怎么隔离</h1>
+  <div class="sub">本体 = 协作单元。多名建模人可在同一本体下分别建不同对象（实体），实例数据按本体共享范围 + 上传者两条线隔离。</div></div>
+  <div class="bd">
+    <div class="cols" style="flex:1;min-height:0;">
+      <div class="col" style="flex:1.15;">
+        <div class="card" style="height:100%;">
+          <h3>多人共建一个本体：结构怎么长</h3>
+          <svg viewBox="0 0 520 420" width="100%" role="img" aria-label="多人共建本体结构图">
+            <defs><marker id="a3" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+            <rect class="nd-t" x="130" y="8" width="260" height="46" rx="8"/>
+            <text class="t1" x="260" y="26" text-anchor="middle" fill="#fff">本体：渠道经营模型</text>
+            <text class="t2" x="260" y="44" text-anchor="middle" fill="#bcd4ef">sharing=project（shared_with=A,B,C）</text>
+            <path class="arr" d="M180 54 L120 92" marker-end="url(#a3)"/>
+            <path class="arr" d="M260 54 V92" marker-end="url(#a3)"/>
+            <path class="arr" d="M340 54 L400 92" marker-end="url(#a3)"/>
+            <rect class="nd" x="40" y="96" width="160" height="52" rx="8"/>
+            <text class="t1" x="120" y="114" text-anchor="middle">对象：签单</text><text class="t2" x="120" y="132" text-anchor="middle">建模人 A 建</text>
+            <rect class="nd" x="180" y="96" width="160" height="52" rx="8"/>
+            <text class="t1" x="260" y="114" text-anchor="middle">对象：回款</text><text class="t2" x="260" y="132" text-anchor="middle">建模人 B 建</text>
+            <rect class="nd" x="320" y="96" width="160" height="52" rx="8"/>
+            <text class="t1" x="400" y="114" text-anchor="middle">对象：渠道商</text><text class="t2" x="400" y="132" text-anchor="middle">建模人 C 建</text>
+            <path class="arr" d="M120 148 V186" marker-end="url(#a3)"/>
+            <path class="arr" d="M260 148 V186" marker-end="url(#a3)"/>
+            <path class="arr" d="M400 148 V186" marker-end="url(#a3)"/>
+            <rect class="nd-p" x="40" y="190" width="160" height="64" rx="8"/>
+            <text class="t1" x="120" y="210" text-anchor="middle">签单实例 × N</text><text class="t2" x="120" y="228" text-anchor="middle">A 上传（省区/金额…）</text><text class="t2" x="120" y="244" text-anchor="middle">默认仅 A 可见内容</text>
+            <rect class="nd-p" x="180" y="190" width="160" height="64" rx="8"/>
+            <text class="t1" x="260" y="210" text-anchor="middle">回款实例 × N</text><text class="t2" x="260" y="228" text-anchor="middle">B 上传（财务调量行）</text><text class="t2" x="260" y="244" text-anchor="middle">B 可开放给指定人/部门</text>
+            <rect class="nd-p" x="320" y="190" width="160" height="64" rx="8"/>
+            <text class="t1" x="400" y="210" text-anchor="middle">渠道商实例 × N</text><text class="t2" x="400" y="228" text-anchor="middle">源连接型：按访问者身份</text><text class="t2" x="400" y="244" text-anchor="middle">联邦代查源系统</text>
+            <rect class="nd-g" x="120" y="290" width="280" height="48" rx="8"/>
+            <text class="t1" x="260" y="308" text-anchor="middle" fill="#5a6572">实例隔离两条线</text><text class="t2" x="260" y="326" text-anchor="middle">① 共享范围：跨范围者只见 schema 不见实例（INV-2）</text>
+            <rect class="nd-g" x="120" y="352" width="280" height="48" rx="8"/>
+            <text class="t1" x="260" y="370" text-anchor="middle" fill="#5a6572">② 内容开放：上传者默认独占</text><text class="t2" x="260" y="388" text-anchor="middle">显式开放到人/部门，上限=共享范围，留审计</text>
+          </svg>
+        </div>
+      </div>
+      <div class="col">
+        <div class="card" style="margin-bottom:12px;">
+          <h3>本体共享四级（调整共享只授读）</h3>
+          <table class="tb">
+            <tr><th>等级</th><th>schema 可见</th><th>写权限</th></tr>
+            <tr><td><b>private</b>（新建默认）</td><td>owner + 成员中 editor/admin</td><td>owner + editor</td></tr>
+            <tr><td><b>project</b></td><td>shared_with 指定成员（可跨项目）</td><td>仅项目内写权限者</td></tr>
+            <tr><td><b>department</b></td><td>项目所属部门登录用户</td><td>仅项目内写权限者</td></tr>
+            <tr><td><b>public</b></td><td>全部登录用户</td><td>仅项目内写权限者</td></tr>
+          </table>
+          <p style="margin-top:8px;font-size:12px;">共享等级变更：仅 owner / admin 可操作（sharing_change 审计）；存量本体无 sharing 字段视为 department（不收紧既有协作）。</p>
+        </div>
+        <div class="card">
+          <h3>并发编辑：乐观锁，不是锁死</h3>
+          <ul>
+            <li>写请求携带 <b>updated_at 基线</b>（If-Match），与存储层不一致 → <b>409「本体已被其他请求更新，请刷新重试」</b></li>
+            <li>读-比较-写在同一把锁内完成（update_if_unchanged），无脏写</li>
+            <li>两个建模人建<b>不同对象</b>互不干扰；改<b>同一对象</b>后提交者收到 409 合并</li>
+            <li>发布后版本走变更单语义（见 05 章），旧版本可固定引用</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="ft">格物企业业务本体平台 · 多用户协同能力说明</div>
+</section>
+
+<!-- ============ S8 变更审批流程图 ============ -->
+<section class="slide" data-num="8">
+  <div class="tag"></div>
+  <div class="hd"><div class="kicker">05 · CHANGE FLOW</div><h1>变更审批流程图：变更单 + 自审豁免（回应渠道部问题③）</h1>
+  <div class="sub">这是会上承诺补发的流程图。先区分两类：schema 变更走「变更单」（单人审批 + 自审禁令）；跨本体合并/拆分走「会签」（多 owner，见下页）。</div></div>
+  <div class="bd" style="padding:0 48px 16px;">
+    <svg viewBox="0 0 1180 555" width="100%" role="img" aria-label="变更审批流程图">
+      <defs><marker id="a4" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+      <rect class="nd-t" x="20" y="30" width="220" height="64" rx="8"/>
+      <text class="t1" x="130" y="52" text-anchor="middle" fill="#fff">建模人提交变更提案</text>
+      <text class="t2" x="130" y="70" text-anchor="middle" fill="#bcd4ef">POST /ontologies/{id}/changesets</text>
+      <text class="t2" x="130" y="86" text-anchor="middle" fill="#bcd4ef">需 schema 写权限 · 仅 active 本体</text>
+      <path class="arr" d="M240 62 H280" marker-end="url(#a4)"/>
+      <polygon points="385,20 470,62 385,104 300,62" fill="#fff" stroke="#b47b0e" stroke-width="1.2"/>
+      <text class="t1" x="385" y="52" text-anchor="middle">兼容性判定</text>
+      <text class="t2" x="385" y="70" text-anchor="middle">schemadiff 语义对比</text>
+      <path class="arr" d="M385 104 V150" marker-end="url(#a4)"/>
+      <text class="t3" x="393" y="132">兼容（新增可选属性/放宽/新增对象）</text>
+      <rect class="nd-p" x="270" y="154" width="230" height="56" rx="8"/>
+      <text class="t1" x="385" y="174" text-anchor="middle">自动升小版本直接发布</text>
+      <text class="t2" x="385" y="192" text-anchor="middle">status=published · 审计 ontology_version_publish</text>
+      <path class="arr" d="M470 62 H520" marker-end="url(#a4)"/>
+      <text class="t3" x="478" y="52">不兼容（删属性/类型变/主键变/收窄）</text>
+      <rect class="nd-a" x="524" y="30" width="250" height="64" rx="8"/>
+      <text class="t1" x="649" y="52" text-anchor="middle">创建审批单 status=pending</text>
+      <text class="t2" x="649" y="70" text-anchor="middle">必须升大版本（否则 422）</text>
+      <text class="t2" x="649" y="86" text-anchor="middle">审计 changeset_submit</text>
+      <path class="arr" d="M649 94 V130" marker-end="url(#a4)"/>
+      <polygon points="760,120 850,162 760,204 670,162" fill="#fff" stroke="#b3362b" stroke-width="1.2"/>
+      <text class="t1" x="760" y="150" text-anchor="middle">审批人两道闸</text>
+      <text class="t2" x="760" y="168" text-anchor="middle">Check1 review 动作？</text>
+      <text class="t2" x="760" y="184" text-anchor="middle">Check2 不是自己提交的？</text>
+      <path class="arr-d" d="M670 162 H560" marker-end="url(#a4)"/>
+      <text class="t3" x="568" y="152">403 无审批权 / 不可代签</text>
+      <rect class="nd-a" x="330" y="120" width="210" height="64" rx="8" opacity="0"/>
+      <rect class="nd" x="330" y="238" width="210" height="76" rx="8"/>
+      <text class="t1" x="435" y="258" text-anchor="middle">自审豁免（v2.0.1 新增）</text>
+      <text class="t2" x="435" y="276" text-anchor="middle">提交人=本体 owner 且</text>
+      <text class="t2" x="435" y="292" text-anchor="middle">sharing=private 且 shared_with 为空</text>
+      <text class="t2" x="435" y="308" text-anchor="middle">→ 豁免 Check2（仅私有自改自审）</text>
+      <path class="arr" d="M760 204 V250 H544" marker-end="url(#a4)"/>
+      <text class="t3" x="640" y="242">命中豁免条件</text>
+      <path class="arr" d="M850 162 H920" marker-end="url(#a4)"/>
+      <text class="t3" x="858" y="152">通过</text>
+      <polygon points="1010,120 1090,162 1010,204 930,162" fill="#fff" stroke="#0e7c66" stroke-width="1.2"/>
+      <text class="t1" x="1010" y="150" text-anchor="middle">approve 决策</text>
+      <text class="t2" x="1010" y="168" text-anchor="middle">reject 须填理由</text>
+      <path class="arr" d="M1010 204 V250" marker-end="url(#a4)"/>
+      <text class="t3" x="1018" y="232">通过</text>
+      <rect class="nd-p" x="880" y="254" width="264" height="64" rx="8"/>
+      <text class="t1" x="1012" y="274" text-anchor="middle">发布 target_version</text>
+      <text class="t2" x="1012" y="292" text-anchor="middle">versions 追加快照（append-only）</text>
+      <text class="t2" x="1012" y="308" text-anchor="middle">审计 changeset_approve（before/after）</text>
+      <path class="arr" d="M960 318 V356" marker-end="url(#a4)"/>
+      <rect class="nd" x="856" y="360" width="312" height="56" rx="8"/>
+      <text class="t1" x="1012" y="380" text-anchor="middle">RDF 后台对账（≤300s）同步 Jena</text>
+      <text class="t2" x="1012" y="398" text-anchor="middle">旧版本持续可用：?version= 固定引用</text>
+      <path class="arr-d" d="M920 188 V330 H600" marker-end="url(#a4)"/>
+      <rect class="nd-r" x="330" y="334" width="262" height="52" rx="8"/>
+      <text class="t1" x="461" y="354" text-anchor="middle" fill="#b3362b">reject / 驳回</text><text class="t2" x="461" y="372" text-anchor="middle">必填理由 · 状态 rejected</text>
+      <path class="arr-d" d="M330 360 H280" marker-end="url(#a4)"/>
+      <rect class="nd-r" x="20" y="334" width="252" height="52" rx="8"/>
+      <text class="t1" x="146" y="354" text-anchor="middle" fill="#b3362b">建模人修改后重新提交</text><text class="t2" x="146" y="372" text-anchor="middle">可被新提案 supersedes（旧单 archived）</text>
+      <path class="arr" d="M1010 416 V452" marker-end="url(#a4)"/>
+      <rect class="nd-g" x="856" y="456" width="312" height="52" rx="8"/>
+      <text class="t1" x="1012" y="474" text-anchor="middle" fill="#5a6572">其他出口</text><text class="t2" x="1012" y="492" text-anchor="middle">withdraw/abandon 仅提交人 · 基线漂移 409 须重提</text>
+      <rect x="20" y="456" width="540" height="84" rx="8" fill="#f2f4f7" stroke="#d8dee6"/>
+      <text class="t1" x="36" y="478">「会签」在哪个环节？（渠道部原话澄清）</text>
+      <text class="t2" x="36" y="498">· 变更单（本页）= 单人审批：审批人须有 review 角色/项目 project_admin，且不能审自己提交的</text>
+      <text class="t2" x="36" y="516">· 真正的多人会签 = 跨本体对齐/融合：所有源本体 owner 逐一会签、一票否决、缺位代签 → 见下页组织架构</text>
+      <text class="t3" x="36" y="534">· 自审豁免边界：只解除「不能审自己」，不解除「须有 review 权限」——无 review 权限者连自审资格都没有</text>
+    </svg>
+  </div>
+  <div class="ft">格物企业业务本体平台 · 多用户协同能力说明</div>
+</section>
+
+<!-- ============ S9 跨本体会签组织架构 ============ -->
+<section class="slide" data-num="9">
+  <div class="tag"></div>
+  <div class="hd"><div class="kicker">06 · CO-SIGN</div><h1>跨本体会签的组织架构：谁必须签、怎么签（回应问题③④）</h1>
+  <div class="sub">当两个部门的本体要「声明等价 / 融合」时，触发的就是多 owner 会签——每个源本体的 owner 都是必签人，一票否决。</div></div>
+  <div class="bd">
+    <div class="cols" style="flex:1;min-height:0;">
+      <div class="col" style="flex:1.3;">
+        <div class="card" style="height:100%;">
+          <h3>会签状态机（对齐声明 / 融合申请共用）</h3>
+          <svg viewBox="0 0 560 440" width="100%" role="img" aria-label="会签状态机">
+            <defs><marker id="a5" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+            <rect class="nd-t" x="160" y="10" width="240" height="50" rx="8"/>
+            <text class="t1" x="280" y="30" text-anchor="middle" fill="#fff">发起：声明两本体对象等价 / 融合</text>
+            <text class="t2" x="280" y="48" text-anchor="middle" fill="#bcd4ef">POST /alignment/declarations（或 fusion 申请）</text>
+            <path class="arr" d="M280 60 V96" marker-end="url(#a5)"/>
+            <rect class="nd-a" x="130" y="100" width="300" height="56" rx="8"/>
+            <text class="t1" x="280" y="120" text-anchor="middle">自动生成必签人名单</text>
+            <text class="t2" x="280" y="138" text-anchor="middle">signers = 全部源本体 owner（去重）</text>
+            <path class="arr" d="M280 156 V192" marker-end="url(#a5)"/>
+            <rect class="nd" x="130" y="196" width="300" height="56" rx="8"/>
+            <text class="t1" x="280" y="216" text-anchor="middle">逐人会签（approve / reject）</text>
+            <text class="t2" x="280" y="234" text-anchor="middle">属性冲突须显式决策权威源 a/b</text>
+            <path class="arr" d="M130 224 H84" marker-end="url(#a5)"/>
+            <rect class="nd-r" x="10" y="200" width="74" height="48" rx="8"/>
+            <text class="t1" x="47" y="218" text-anchor="middle" fill="#b3362b" style="font-size:11px;">reject</text><text class="t2" x="47" y="234" text-anchor="middle" style="font-size:10px;">一票否决</text>
+            <path class="arr" d="M280 252 V292" marker-end="url(#a5)"/>
+            <text class="t3" x="288" y="278">全员 approve（signers_pending 清空）</text>
+            <rect class="nd-p" x="130" y="296" width="300" height="56" rx="8"/>
+            <text class="t1" x="280" y="316" text-anchor="middle">approved → 执行融合</text>
+            <text class="t2" x="280" y="334" text-anchor="middle">虚拟融合可先查后落库 · 审计 fusion_execute</text>
+            <path class="arr" d="M430 224 H484" marker-end="url(#a5)"/>
+            <rect class="nd-a" x="488" y="196" width="66" height="56" rx="8"/>
+            <text class="t1" x="521" y="214" text-anchor="middle" style="font-size:11px;">owner 缺位</text><text class="t2" x="521" y="232" text-anchor="middle" style="font-size:10px;">admin 代签</text>
+            <text class="t3" x="452" y="380">代签规则：租户管理员代行，proxy_reason 必填，signed_for 记录被代签的 owner</text>
+            <text class="t3" x="452" y="398">shared_with 里的共享成员没有审批权（共享 ≠ 审批权）</text>
+            <text class="t3" x="452" y="416">被拒后不重提（证据变化 ≥0.20 才允许重新发起）</text>
+          </svg>
+        </div>
+      </div>
+      <div class="col">
+        <div class="card" style="margin-bottom:12px;">
+          <h3>「组织架构」画清（渠道部问题③原话回应）</h3>
+          <table class="tb">
+            <tr><th>角色</th><th>在会签中的职责</th></tr>
+            <tr><td><b>源本体 owner</b>（各部门各 1 人）</td><td>必签人：本部门口径被合并前必须确认</td></tr>
+            <tr><td><b>建模人</b>（非 owner）</td><td>可发起声明，但无单独放行权，须 owner 会签</td></tr>
+            <tr><td><b>租户/项目管理员</b></td><td>owner 缺位时代行（须注明理由），防死锁</td></tr>
+            <tr><td><b>shared_with 成员</b></td><td>只读共享，无审批权</td></tr>
+          </table>
+        </div>
+        <div class="card" style="flex:1;">
+          <h3>跨部门口径「谁权威」（问题④的机制解法）</h3>
+          <ul>
+            <li>平台不给「哪个部门定义算数」做自动裁决——这是组织治理问题（○ 项，需部门间约定）</li>
+            <li>平台给的是<b>裁决流程</b>：属性冲突（值域/必填/主键）不允许自动合并，必须双方 owner 显式决策「权威源 = a 或 b」</li>
+            <li>决策留痕：alignment_conflict_resolve 审计（谁、何时、选了谁的口径）</li>
+            <li>建议渠道部配套：建「基础口径库」公司级项目 + 指定口径 owner 部门，作为裁决依据的载体</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="ft">格物企业业务本体平台 · 多用户协同能力说明</div>
+</section>
+
+<!-- ============ S10 多人建模一致性 ============ -->
+<section class="slide" data-num="10">
+  <div class="tag"></div>
+  <div class="hd"><div class="kicker">07 · CONSISTENCY</div><h1>多人建模一致性：同名不同义与影响面（回应⑧⑨⑩）</h1>
+  <div class="sub">分散建模的三大风险——同名不同义、跨期版本、改名扩散——平台各有对应机制；「自动改名建议」经代码核实<b>尚未实现</b>，如实标注。</div></div>
+  <div class="bd">
+    <div class="cols" style="flex:1;min-height:0;">
+      <div class="col">
+        <div class="card" style="border-left:4px solid var(--teal);height:100%;">
+          <h3>⑧ 同名不同义 / 口径不一 <span class="pill p-t">● 已有</span></h3>
+          <ul>
+            <li><b>发布校验</b>：对象/属性名重复拦截，ID 全局唯一</li>
+            <li><b>数据健康度</b>：完整性 / 唯一性 / 符合性 / 时效性四维评分，同名取值标准漂移会被量化暴露</li>
+            <li><b>导入冲突提示</b>：候选审批环节提示重复与冲突，approve 前人工可见</li>
+          </ul>
+        </div>
+      </div>
+      <div class="col">
+        <div class="card" style="border-left:4px solid var(--teal);height:100%;">
+          <h3>⑨ 同名 / 同义 / 跨期版本 <span class="pill p-t">● 已有</span></h3>
+          <ul>
+            <li><b>本体对齐</b>：四信号加权（键重叠 .40 / 同源 .25 / 语义 .20 / 结构 .15）概率推断同一实体</li>
+            <li><b>融合会签</b>：推断结果进人工核定，不自动落库</li>
+            <li><b>版本机制</b>：兼容变更 minor 自动升版，不兼容 major + 审批，跨期口径天然分版</li>
+          </ul>
+        </div>
+      </div>
+      <div class="col">
+        <div class="card" style="border-left:4px solid var(--amber);height:100%;">
+          <h3>⑩ 改名 / 改值影响面 <span class="pill p-a">◐ 部分</span></h3>
+          <ul>
+            <li><b>已有</b>：实例导入冲突提示；推理影响分析、主键影响分析接口</li>
+            <li><b>已有</b>：不兼容变更强制走审批单，变更前后 diff 留痕</li>
+            <li><b>未有</b>：「变更前自动告知受影响方」的主动通知（会上承诺补流程图的同一待办）</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    <div class="note" style="margin-top:12px;">核实说明：会上答复提到「概率推断结合前序后继、字段类型、从属关系、实例相似度并<b>给出改名建议</b>」——代码核实四信号推断已实现且专利在申请，但<b>自动改名建议未实现</b>，本 PPT 按已实现口径描述。</div>
+  </div>
+  <div class="ft">格物企业业务本体平台 · 多用户协同能力说明</div>
+</section>
+
+<!-- ============ S11 编辑权限颗粒度 ============ -->
+<section class="slide" data-num="11">
+  <div class="tag"></div>
+  <div class="hd"><div class="kicker">08 · GRANULARITY</div><h1>编辑权限颗粒度：现状、替代约束与演进（回应⑤）</h1>
+  <div class="sub">渠道部最尖锐的一条追问。先如实回答现状，再给替代约束——不回避、不画饼。</div></div>
+  <div class="bd">
+    <div class="cols">
+      <div class="col">
+        <div class="card" style="border-left:4px solid var(--red);">
+          <h3>现状 <span class="pill p-r">○ 字段级权限不存在</span></h3>
+          <ul>
+            <li>写权限粒度 = <b>本体级</b>：有 schema 写权限即可改该本体任意对象 / 字段 / 关系</li>
+            <li>并发保护 = <b>本体级乐观锁</b>：带 If-Match（updated_at）更新，冲突返回 409 STALE_ONTOLOGY，防止后写覆盖</li>
+            <li>兜底 = 变更单 diff 留痕 + 版本回滚，误改可追溯、可恢复，但属事后约束</li>
+          </ul>
+        </div>
+      </div>
+      <div class="col" style="flex:1.3;">
+        <div class="card" style="border-left:4px solid var(--blue);height:100%;">
+          <h3>不实现字段级权限时的替代约束（建议组合使用）</h3>
+          <table class="tb">
+            <tr><th style="width:150px">手段</th><th>做法</th><th style="width:130px">覆盖的担忧</th></tr>
+            <tr><td><b>按对象拆本体</b></td><td>不同团队负责的实体放入不同本体（或不同项目），用本体级共享权限近似「对象级」权限</td><td>谁能动哪一部分</td></tr>
+            <tr><td><b>变更单 + 会签</b></td><td>不兼容变更必须走审批单；关键本体可约定「任何结构变更全员会签」</td><td>动之前没人知道</td></tr>
+            <tr><td><b>乐观锁 + 审计</b></td><td>并发修改 409 提示，审计留 before/after diff</td><td>互相覆盖 / 误改</td></tr>
+            <tr><td><b>字段责任矩阵（组织侧）</b></td><td>字段 → 责任部门 → 补全规则，由渠道部牵头定，平台不承载（见 10 章）</td><td>谁负责哪个字段</td></tr>
+          </table>
+        </div>
+      </div>
+    </div>
+    <div class="note" style="margin-top:12px;">演进方向（规划项，非承诺时间）：对象级权限（本体内指定对象仅部分成员可编辑）是字段级的合理降级方案，工作量可控；字段级权限涉及 SHACL 约束、导入映射、MCP 工具过滤全链路改造，成本高，建议以「拆本体 + 组织约定」先行。</div>
+  </div>
+  <div class="ft">格物企业业务本体平台 · 多用户协同能力说明</div>
+</section>
+
+<!-- ============ S12 MCP 服务账号 ============ -->
+<section class="slide" data-num="12">
+  <div class="tag"></div>
+  <div class="hd"><div class="kicker">09 · MCP</div><h1>普通使用者接入 MCP：服务账号方案（回应⑦）</h1>
+  <div class="sub">「输得了密码、MCP 页面却报没权限」的根因与解法：现状走独立服务账号（机器身份）；V3.0 已确认升级为强制用户认证 + 按人收敛权限。</div></div>
+  <div class="bd">
+    <div class="cols">
+      <div class="col">
+        <div class="card" style="border-left:4px solid var(--red);">
+          <h3>根因</h3>
+          <ul>
+            <li>普通用户（viewer）用自己的登录态调 MCP 会撞页面权限 / 动作权限，大量 403</li>
+            <li>MCP 管理页对 viewer 默认不开放——<b>设计如此</b>：那是配连接、管 token 的机器接入入口，不绑人的页面权限</li>
+            <li>现状姿势：AI 平台用<b>服务账号</b>接入；但共享机器身份只能归因到「哪台机器」，定位不到「哪个人发起」</li>
+          </ul>
+        </div>
+      </div>
+      <div class="col" style="flex:1.25;">
+        <div class="card" style="border-left:4px solid var(--teal);height:100%;">
+          <h3>服务账号方案 <span class="pill p-t">v2.0.1 现状</span></h3>
+          <ul>
+            <li><b>创建</b>：平台管理员为 AI 平台创建服务账号，选 <span class="pill p-b">read</span>（只读问数）或 <span class="pill p-t">execute</span>（含能力执行）</li>
+            <li><b>范围</b>：scopes 限定可访问的项目/本体，最小授权</li>
+            <li><b>凭据</b>：token 仅创建时明文返回一次，服务端存 sha256，可设过期、可吊销</li>
+            <li><b>审计（现状）</b>:MCP 调用记 actor=mcp:&lt;账号名&gt;——归因到机器为止</li>
+            <li><b>存量兼容</b>：旧项目 token 60 天过渡期（截止 2027-01-25），逐个切换</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    <div class="card" style="margin-top:10px;border-left:4px solid var(--amber);">
+      <h3>V3.0 演进：强制认证 + 按人收敛 <span class="pill p-a">2026-12-18 已确认</span></h3>
+      <ul style="font-size:12px;columns:2;column-gap:28px;">
+        <li><b>① 强制用户认证（A01/A02）</b>：首次使用输入用户名密码，平台签发用户级 token；匿名或仅持机器 token 一律 401——AI 平台不是无权限后门</li>
+        <li><b>② 权限交集收敛（A09）</b>：用户 A 只能执行 A 权限内的功能、只看 A 有权看的内容（用户有效动作 ∩ 账号 role/scopes ∩ 项目可见性）</li>
+        <li><b>③ 人级归因审计（A04/A05）</b>：记录人 + 账号 + 工具 + 参数 + 数据出口摘要，「归因到机器为止」成为历史</li>
+        <li><b>④ 页面边界不变</b>：普通使用者仍不碰 MCP 管理页；变的是调用身份——升级为「人 + 机器」双主体</li>
+      </ul>
+    </div>
+    <div class="note" style="margin-top:8px;">落地路径（v2.0.1 现状，渠道部可直接执行）：① 渠道部提需求邮件 → ② 平台管理员创建 read 服务账号并发 token → ③ 智能体页面配置该 token 调 /mcp/{项目} → ④ 普通使用者全程不碰 MCP 页面，页面权限报错自然消失。V3.0 上线后第③步升级为「AI 平台引导用户完成平台认证 + 用户级 token」。</div>
+  </div>
+  <div class="ft">格物企业业务本体平台 · 多用户协同能力说明</div>
+</section>
+
+<!-- ============ S13 跨部门数据供给 ============ -->
+<section class="slide" data-num="13">
+  <div class="tag"></div>
+  <div class="hd"><div class="kicker">10 · DATA SUPPLY</div><h1>跨部门数据供给与字段责任（回应⑪⑫⑬⑭①⑥）</h1>
+  <div class="sub">技术路径平台都能给，<b>责任分工是组织问题</b>——平台不承载、也不应承载，但给落地脚手架。</div></div>
+  <div class="bd">
+    <table class="tb">
+      <tr><th style="width:230px">问题</th><th>平台能提供的（技术侧）</th><th>需要渠道部/组织侧定的（治理侧）</th><th style="width:64px">状态</th></tr>
+      <tr><td>⑪ 财务调量行字段缺失，ETL 谁做</td><td>ETL 可人工 / 可交给大模型；健康度四维评分可量化 ETL 前后效果；ETL 操作可沉淀为平台 Skill 复用</td><td>ETL 责任人（建议：数据消费方渠道部牵头，财务配合确认口径）</td><td><span class="pill p-a">◐</span></td></tr>
+      <tr><td>⑫ 每个字段谁负责补全</td><td>健康度按对象出分，可定位到「哪个对象哪个属性」不完整，作为责任矩阵的量化输入</td><td><b>字段责任矩阵</b>（字段 → 责任部门 → 补全规则）：平台不承载，需渠道部牵头、财务/销售管理部会签</td><td><span class="pill p-r">○</span></td></tr>
+      <tr><td>⑬ 部署与数据留存</td><td>保留现虚拟机部署；外部库对接数据留原库、本地文件存虚拟机；数据不删，迁移提前通知</td><td>长期依赖智能化转型部环境的 SLA（建议双方书面约定）</td><td><span class="pill p-t">●</span></td></tr>
+      <tr><td>⑭ 账号角色申请与试点留痕</td><td>账号开通 + 角色赋予全程审计留痕；试点阶段可只开建模人</td><td>申请走邮件（抄送陈阳总、焦志刚），试点先经毛总定夺；多角色进入节奏书面约定</td><td><span class="pill p-a">◐</span></td></tr>
+      <tr><td>① 单人模式能否复制</td><td>支持多人共建；部门级建议：1 名牵头建模人（project_admin）+ 各业务线建模人（editor）+ 1 名审核人</td><td>按业务线定编辑人名单，写入成员管理</td><td><span class="pill p-a">◐</span></td></tr>
+      <tr><td>⑥ 项目组怎么设、成员怎么管</td><td>成员增删 / owner 移交 / 可见性变更全部审计；owner 移交原 owner 自动降为 editor</td><td>牵头人、交接、退出规则（建议：牵头人 = 业务线接口人）</td><td><span class="pill p-a">◐</span></td></tr>
+    </table>
+    <div class="note" style="margin-top:12px;">原则：平台给出「可度量的事实」（健康度、冲突、影响面、审计），组织侧基于事实定「责任」——责任矩阵建议作为渠道部试点的正式交付物之一。</div>
+  </div>
+  <div class="ft">格物企业业务本体平台 · 多用户协同能力说明</div>
+</section>
+
+<!-- ============ S14 审计 + 14问总表 ============ -->
+<section class="slide" data-num="14">
+  <div class="tag"></div>
+  <div class="hd"><div class="kicker">11 · AUDIT + FAQ</div><h1>全量审计留痕 &amp; 渠道部 14 问逐条回应</h1>
+  <div class="sub">所有协同动作可追溯；14 问逐条给状态，● 已有 / ◐ 部分覆盖 / ○ 需组织共建。</div></div>
+  <div class="bd" style="padding:6px 48px 18px;">
+    <div class="cols" style="flex:1;min-height:0;">
+      <div class="col" style="flex:1.55;">
+        <table class="tb" style="font-size:11.5px;">
+          <tr><th style="width:30px">编号</th><th style="width:180px">问题</th><th>回应</th><th style="width:52px">状态</th></tr>
+          <tr><td>①</td><td>建模几人做</td><td>多人共建；部门级建议 1 牵头 + 分线编辑 + 1 审核</td><td><span class="pill p-a">◐</span></td></tr>
+          <tr><td>②</td><td>谁有权发起变更</td><td>有 schema 写权限者（owner / editor / 显式 grant），审批约束「谁该改」</td><td><span class="pill p-a">◐</span></td></tr>
+          <tr><td>③</td><td>变更会签组织架构</td><td>变更单=单人审批（自审禁令+豁免）；跨本体融合=全员会签——见 05/06 章流程图</td><td><span class="pill p-t">●</span></td></tr>
+          <tr><td>④</td><td>口径权责归属</td><td>平台给协作手段；裁决机制需组织定（建议会签+牵头部门背书）</td><td><span class="pill p-r">○</span></td></tr>
+          <tr><td>⑤</td><td>谁能动哪一部分</td><td>本体级颗粒度；替代约束=拆本体+会签+乐观锁+审计</td><td><span class="pill p-r">○</span></td></tr>
+          <tr><td>⑥</td><td>成员怎么管</td><td>成员增删/移交/可见性变更全审计</td><td><span class="pill p-a">◐</span></td></tr>
+          <tr><td>⑦</td><td>MCP 页面权限报错</td><td>服务账号方案：read/execute + scopes + 可吊销（09 章；V3.0 升级强制用户认证）</td><td><span class="pill p-t">●</span></td></tr>
+          <tr><td>⑧</td><td>同名不同义</td><td>发布校验 + 健康度四维 + 导入冲突提示</td><td><span class="pill p-t">●</span></td></tr>
+          <tr><td>⑨</td><td>同名/同义/跨期拆分</td><td>四信号对齐推断 + 融合会签人工核定 + 版本分版</td><td><span class="pill p-t">●</span></td></tr>
+          <tr><td>⑩</td><td>改名影响面告知</td><td>冲突提示 + 影响分析接口已有；主动通知受影响方待补</td><td><span class="pill p-a">◐</span></td></tr>
+          <tr><td>⑪</td><td>ETL 谁做</td><td>健康度量化 ETL 效果 + 可沉淀 Skill；责任人需渠道部定</td><td><span class="pill p-a">◐</span></td></tr>
+          <tr><td>⑫</td><td>字段谁负责</td><td>健康度定位到属性；责任矩阵需组织会签（平台不承载）</td><td><span class="pill p-r">○</span></td></tr>
+          <tr><td>⑬</td><td>部署与留存</td><td>虚拟机保留、数据不删、迁移提前通知（建议 SLA 书面化）</td><td><span class="pill p-t">●</span></td></tr>
+          <tr><td>⑭</td><td>账号申请与留痕</td><td>申请/赋权/试点全程审计留痕；节奏需书面约定</td><td><span class="pill p-a">◐</span></td></tr>
+        </table>
+      </div>
+      <div class="col">
+        <div class="card" style="height:100%;border-left:4px solid var(--blue);">
+          <h3>审计留痕（全场景通用）</h3>
+          <ul>
+            <li><b>append-only</b>：只有读接口，无修改/删除 API（INV-4）</li>
+            <li><b>四要素</b>：who / when / what / before-after，约 70 类事件全覆盖</li>
+            <li><b>关键动作</b>：登录、项目成员变更、owner 移交、可见性变更、变更单提交/审批、会签、实例审批、MCP 调用（含服务账号身份）</li>
+            <li><b>用途</b>：争议回溯、试点复盘、责任认定——也是「谁定的口径」留证基础</li>
+          </ul>
+          <div class="kpi" style="margin-top:10px;">
+            <div class="k"><b>● 6</b><span>平台已闭环</span></div>
+            <div class="k" style="background:var(--amber-l)"><b style="color:var(--amber)">◐ 6</b><span style="color:var(--ink2)">部分覆盖</span></div>
+            <div class="k" style="background:var(--red-l)"><b style="color:var(--red)">○ 3</b><span style="color:var(--ink2)">需组织共建</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="ft">格物企业业务本体平台 · 多用户协同能力说明</div>
+</section>
+
+<!-- ============ S15 使用方式 1/2 ============ -->
+<section class="slide" data-num="15">
+  <div class="tag"></div>
+  <div class="hd"><div class="kicker">12 · USAGE GUIDE（1/2）</div><h1>使用方式：组织架构对齐——角色配置与建模分工</h1>
+  <div class="sub">平台提供「能力」，组织侧定「分工」。以下为渠道部 × 智能化转型部（平台侧）需对齐的用法约定——零代码，对齐即生效。</div></div>
+  <div class="bd" style="padding:6px 48px 18px;">
+    <table class="tb" style="font-size:12px;">
+      <tr><th style="width:150px">角色</th><th style="width:110px">建议人数</th><th>职责边界（组织约定）</th><th style="width:215px">平台操作</th></tr>
+      <tr><td><b>project_admin 牵头建模人</b></td><td>1 人</td><td>口径裁决第一责任人、成员治理、owner 移交、变更最终把关；跨部门口径的权威背书人</td><td>项目创建人自动获得；可移交（原 owner 自动降为 editor）</td></tr>
+      <tr><td><b>editor 分线建模人</b></td><td>按业务线 1–N 人</td><td>各自负责的本体 / 对象建模与实例导入；<b>同一对象同一时间仅一个团队动</b></td><td>成员面板添加</td></tr>
+      <tr><td><b>reviewer 审核人</b></td><td>≥1，建议跨业务线</td><td>变更单审批、实例候选 approve；每项目指定 1 名<b>默认审核人</b></td><td>成员面板赋予 review 动作</td></tr>
+      <tr><td><b>viewer 消费方</b></td><td>不限</td><td>只读问数（经智能体页面，AI 平台以 MCP 取数）；不碰平台 MCP 管理页</td><td>部门 / 公司级项目自动获得；私有项目显式添加</td></tr>
+    </table>
+    <div class="cols" style="margin-top:13px;flex:1;min-height:0;">
+      <div class="col" style="flex:1.3;">
+        <div class="card" style="border-left:4px solid var(--blue);height:100%;">
+          <h3>四条组织约定（建议写入试点 SOP）</h3>
+          <ul style="font-size:12.5px;">
+            <li><b>按「对象→团队」分工：</b>建模分工到对象，「对象→责任团队」映射存为平台实例，从源头降低同对象并发编辑</li>
+            <li><b>口径责任：</b>跨部门口径（省区 / 城市 / 核心城市等）按「定义部门即权威」+ 牵头人背书，裁决过程经变更单 / 会签留痕</li>
+            <li><b>字段责任矩阵：</b>字段→责任部门→补全规则，渠道部牵头、财务 / 销售管理部会签，作为试点正式交付物；平台健康度分作为量化输入</li>
+            <li><b>SLA 书面约定：</b>部署环境、数据留存（数据不删、迁移提前通知）、并发配额——渠道部 × 智能化转型部双方会签，平台以用量数据为依据</li>
+          </ul>
+        </div>
+      </div>
+      <div class="col">
+        <div class="card" style="border-left:4px solid var(--teal);height:100%;">
+          <h3>同本体分对象协作（字段级权限的替代）</h3>
+          <ul style="font-size:12.5px;">
+            <li><b>推荐：大本体按业务线拆「子本体」</b>，各 owner 各编辑；项目级共享授权 ≈ 对象级权限；跨团队引用用 relation 指向，引用方只读</li>
+            <li><b>退一步：单本体 + 组织约定</b>，靠变更单审批 + 乐观锁 409 + 审计 diff 兜底误改（事后约束）</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="ft">格物企业业务本体平台 · 多用户协同能力说明</div>
+</section>
+
+<!-- ============ S16 使用方式 2/2 ============ -->
+<section class="slide" data-num="16">
+  <div class="tag"></div>
+  <div class="hd"><div class="kicker">12 · USAGE GUIDE（2/2）</div><h1>使用方式：自动通告与 MCP 接入节奏</h1>
+  <div class="sub">协同事件自动送达（用户邮箱 + 站内信），不靠人盯页面；机器接入一律服务账号，普通使用者不碰 MCP 页面。</div></div>
+  <div class="bd" style="padding:6px 48px 18px;">
+    <div class="cols" style="flex:1;min-height:0;">
+      <div class="col" style="flex:1.25;">
+        <div class="card" style="border-left:4px solid var(--blue);height:100%;">
+          <h3>自动通告机制 <span class="pill p-b">邮件 + 站内信</span></h3>
+          <p style="font-size:12.5px;color:var(--ink2);margin-bottom:8px;">注册时必填用户邮箱，平台提供站内信功能；下列事件<b>自动</b>送达相关方，无需人工通告：</p>
+          <table class="tb" style="font-size:11.5px;">
+            <tr><th style="width:220px">事件</th><th>通知对象</th></tr>
+            <tr><td>变更单待审批 / 审批结果</td><td>默认审核人 / 提交人</td></tr>
+            <tr><td>会签请求 / 会签结果</td><td>全体会签人（源本体 owners）</td></tr>
+            <tr><td>不兼容变更（major）发布</td><td>共享方 + 消费项目（含 MCP 消费方）</td></tr>
+            <tr><td>服务账号 token 到期</td><td>提前 14 / 3 天，账号创建人与管理员</td></tr>
+            <tr><td>成员变更 / owner 移交 / legacy 确认</td><td>相关成员 / 管理员</td></tr>
+          </table>
+        </div>
+      </div>
+      <div class="col">
+        <div class="card" style="border-left:4px solid var(--teal);height:100%;">
+          <h3>MCP 接入四步法（回应⑦）</h3>
+          <ul style="font-size:12.5px;">
+            <li>① 渠道部提需求邮件（角色 + 项目）→ ② 平台管理员建服务账号（read / execute + scopes，token 仅明文一次）→ ③ 智能体页面配置 token 调 <b>/mcp/{项目}</b> → ④ 普通使用者在智能体页面问数</li>
+            <li><b>「不碰 MCP 页面」≠「不用 MCP 问数」</b>：使用者的问数正是 AI 平台经 MCP 调用，人与机器身份解耦，页面权限报错自然消失</li>
+            <li>审计归因到机器（actor=mcp:&lt;账号名&gt;）——现状口径；V3.0 起平台直接记录人级归因（见 09 章）</li>
+          </ul>
+          <div class="note" style="margin-top:10px;"><b>切换节奏：</b>2027-01-25 前完成存量项目可见性确认（改可见性即自动确认）+ 旧 token 逐个换服务账号并禁用旧 token，结束双跑。</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="ft">格物企业业务本体平台 · 多用户协同能力说明</div>
+</section>
+
+<!-- ============ S17 补充8问 ============ -->
+<section class="slide" data-num="17">
+  <div class="tag"></div>
+  <div class="hd"><div class="kicker">13 · BEYOND 14</div><h1>架构师 / 产品经理视角：企业级协同的 8 个额外问题</h1>
+  <div class="sub">渠道部 14 问之外，企业级本体平台多人协同还会遇到什么——先罗列，后给平台态度。</div></div>
+  <div class="bd" style="padding:6px 48px 18px;">
+    <table class="tb" style="font-size:12px;">
+      <tr><th style="width:34px">#</th><th style="width:190px">问题</th><th>说明（为什么企业级一定会撞上）</th><th style="width:430px">平台现状 / 态度</th></tr>
+      <tr><td>E1</td><td><b>离职 / 转岗回收</b></td><td>建模人调岗后，其 owner 项目、grant、服务账号 token 若不回收，权限与数据责任悬空</td><td>用户删除级联清理成员关系（已实现）；转岗场景需人工触发 owner 移交——移交接口已有，流程需制度</td></tr>
+      <tr><td>E2</td><td><b>临时授权与过期</b></td><td>「借你账号看一下」是协同大忌；临时借调 / 支援需要有时限的授权</td><td>服务账号 token 支持过期与吊销（已实现）；人的显式 grant 目前<b>无有效期</b>——规划项：grant 加 expires_at</td></tr>
+      <tr><td>E3</td><td><b>SLA 与配额</b></td><td>多部门共用一套环境后，问数并发、导入大文件、LLM 调用额度互相挤占，需要配额与优先级</td><td>暂无配额机制；LLM 凭据用户级隔离已降低「key 争用」；并发/导入限流列为规划项</td></tr>
+      <tr><td>E4</td><td><b>口径治理与决策留痕</b></td><td>同一指标多部门各定一版，「为什么定成这样」要可回溯，否则口径永远吵不清</td><td>变更单 diff + 会签记录 + 审计 = 决策留痕链（已实现）；口径登记（指标→定义→责任部门）建议用平台实例承载</td></tr>
+      <tr><td>E5</td><td><b>数据留存与合规</b></td><td>实例含客户、财务敏感数据，长期共用后涉及留存期限、脱敏、删除请求</td><td>数据不删（当前约定）；对象/属性级脱敏与留存策略<b>未实现</b>——若上生产需补</td></tr>
+      <tr><td>E6</td><td><b>发布窗口与变更通告</b></td><td>不兼容变更影响所有下游 AI 平台，若无变更通告，消费方会在不知道的情况下拿到 broken 结果</td><td>版本机制已有（major 明示不兼容）；<b>变更通告</b>以自动邮件通知落地（用户注册邮箱 + 站内信），与⑩一并规划</td></tr>
+      <tr><td>E7</td><td><b>跨项目依赖影响</b></td><td>项目 A 的本体被项目 B 融合引用后，A 的变更影响 B 的使用方——跨项目血缘需要可见</td><td>融合记录可追溯来源；跨项目影响面的<b>自动分析未实现</b>，当前靠会签时人工确认范围</td></tr>
+      <tr><td>E8</td><td><b>运营观测与用量</b></td><td>「谁在用、用得怎么样」决定平台投入方向：项目活跃度、问数热度、MCP 调用量</td><td>审计日志可离线统计；平台内<b>用量看板未实现</b>——建议纳入 v2.1 规划，低成本高价值</td></tr>
+    </table>
+  </div>
+  <div class="ft">格物企业业务本体平台 · 多用户协同能力说明</div>
+</section>
+
+<!-- ============ S18 路线图 ============ -->
+<section class="slide" data-num="18">
+  <div class="tag"></div>
+  <div class="hd"><div class="kicker">13 · ROADMAP</div><h1>落地路线图：已落地 / 短期 / 规划</h1>
+  <div class="sub">按「渠道部试点可依赖」排序——试点只依赖已落地项，短期项给出明确方案。</div></div>
+  <div class="bd">
+    <div class="cols" style="flex:1;min-height:0;">
+      <div class="col">
+        <div class="card" style="border-left:4px solid var(--teal);height:100%;">
+          <h3><span class="pill p-t">已落地 v2.0.1</span></h3>
+          <ul>
+            <li>项目三级可见性 + 成员管理（⑥①）</li>
+            <li>变更单审批 + 自审豁免 + 兼容自动发布（③）</li>
+            <li>跨本体对齐/融合会签（③⑨）</li>
+            <li>MCP 服务账号 read/execute + scopes + 吊销（⑦）</li>
+            <li>数据健康度四维 + 本体对齐四信号（⑧）</li>
+            <li>乐观锁并发控制 + append-only 审计（⑤兜底）</li>
+            <li>LLM 凭据用户级双层隔离</li>
+          </ul>
+        </div>
+      </div>
+      <div class="col">
+        <div class="card" style="border-left:4px solid var(--amber);height:100%;">
+          <h3><span class="pill p-a">短期（试点期间）</span></h3>
+          <ul>
+            <li><b>通知中心</b>（⑩+E6）：注册邮箱必填 + 站内信；待审批 / 会签 / 不兼容发布 / token 到期自动邮件通知，审计留痕</li>
+            <li><b>字段责任矩阵模板</b>（⑫）：以平台实例承载，健康度分作为量化输入</li>
+            <li><b>存量项目确认</b>：legacy 双跑项目逐个确认可见性，2027-01-25 前完成 MCP token 切换</li>
+            <li><b>SLA 书面化</b>（⑬+E3）：部署环境、数据留存、并发配额双方约定</li>
+          </ul>
+        </div>
+      </div>
+      <div class="col">
+        <div class="card" style="border-left:4px solid var(--blue);height:100%;">
+          <h3><span class="pill p-b">规划（排期待定）</span></h3>
+          <ul>
+            <li>对象级编辑权限（⑤的合理降级，先于字段级）</li>
+            <li>显式 grant 有效期（E2）+ 用量看板（E8）</li>
+            <li>跨项目依赖影响自动分析（E7）</li>
+            <li>数据脱敏与留存策略（E5）</li>
+            <li>ETL Skill 沉淀（⑪）：首个试点 ETL 场景</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+    <div class="note" style="margin-top:12px;">试点建议口径：<b>试点只依赖「已落地」列</b>——服务账号、成员管理、变更单、会签、健康度今天就能跑；「短期」列中影响面告知与责任矩阵建议作为渠道部试点的两项正式交付物推进。<b>V3.0 版本需求已确认（2026-12-18）</b>：MCP 强制认证、权限交集收敛、人级归因审计等主线 35 项 + 产品方向第二轨，详见《本体平台-V3.0需求列表》——安全专项是渠道部扩面前的硬门槛。</div>
+  </div>
+  <div class="ft">格物企业业务本体平台 · 多用户协同能力说明</div>
+</section>
+
+<!-- ============ S19 结束页 ============ -->
+<section class="slide cover" data-num="19">
+  <div class="inner">
+    <span class="badge">END</span>
+    <h1>协同不是给每个人一把钥匙，<br>而是让每次协作都过判定、留痕迹。</h1>
+    <h2>四层判定拦截越权 · 变更单与会签约束结构 · 健康度与对齐守护口径 · 审计让每个决定可回溯<br><br>渠道部试点：服务账号接入 + 成员共建 + 变更单审批 + 健康度量化——今天即可启动</h2>
+    <div class="meta">
+      <div><b>平台</b>格物企业业务本体平台 v2.0.1</div>
+      <div><b>反馈</b>智能化转型部 · AI COE</div>
+      <div><b>日期</b>2026-12-18</div>
+    </div>
+  </div>
+</section>
+
+</div>
+</body>
+</html>

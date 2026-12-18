@@ -1,0 +1,410 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>格物企业业务本体平台 · V3.0 需求列表</title>
+<style>
+:root{
+  --blue:#1a56a8; --blue-d:#0e3a75; --blue-l:#e8f0fb; --blue-m:#3f7bc4;
+  --teal:#0e7c66; --teal-l:#e3f4f0;
+  --amber:#b47b0e; --amber-l:#fdf4e0;
+  --red:#b3362b; --red-l:#fbeae8;
+  --gray:#5a6572; --gray-l:#f2f4f7; --line:#d8dee6;
+  --ink:#202832; --ink2:#4a5563;
+}
+*{margin:0;padding:0;box-sizing:border-box;}
+body{font-family:"Microsoft YaHei","PingFang SC","Segoe UI",sans-serif;background:#eef1f5;color:var(--ink);line-height:1.7;}
+.wrap{max-width:1180px;margin:0 auto;padding:30px 20px 80px;}
+header.rpt{background:linear-gradient(135deg,#0d2b52 0%,#123c74 55%,#0e5a63 100%);color:#fff;border-radius:14px;padding:32px 40px;margin-bottom:24px;}
+header.rpt .badge{display:inline-block;border:1px solid rgba(255,255,255,.5);border-radius:999px;padding:4px 16px;font-size:12px;letter-spacing:3px;margin-bottom:14px;}
+header.rpt h1{font-size:29px;line-height:1.3;}
+header.rpt .sub{font-size:14px;color:#bcd4ef;margin-top:10px;line-height:1.7;}
+header.rpt .meta{margin-top:16px;display:flex;gap:0;border-top:1px solid rgba(255,255,255,.25);padding-top:12px;font-size:12.5px;color:#c9d8ee;flex-wrap:wrap;}
+header.rpt .meta div{padding-right:24px;margin-right:24px;border-right:1px solid rgba(255,255,255,.25);}
+header.rpt .meta div:last-child{border-right:none;}
+header.rpt .meta b{display:block;font-size:10.5px;letter-spacing:2px;color:#8fb0d8;margin-bottom:3px;font-weight:600;}
+section{background:#fff;border:1px solid var(--line);border-radius:14px;padding:24px 30px;margin-bottom:22px;}
+h2{font-size:19px;color:var(--blue-d);font-weight:700;margin-bottom:6px;}
+h2 .no{display:inline-block;background:var(--blue-d);color:#fff;border-radius:6px;font-size:12px;padding:1px 8px;margin-right:10px;vertical-align:2px;}
+h3{font-size:15px;color:var(--blue-d);font-weight:700;margin:16px 0 8px;}
+h4{font-size:13.5px;color:var(--ink);font-weight:700;margin:12px 0 6px;}
+.lead{font-size:13.5px;color:var(--ink2);margin-bottom:12px;}
+.pill{display:inline-block;border-radius:999px;padding:1px 9px;font-size:11px;font-weight:600;white-space:nowrap;}
+.p-b{background:var(--blue-l);color:var(--blue);}
+.p-t{background:var(--teal-l);color:var(--teal);}
+.p-a{background:var(--amber-l);color:var(--amber);}
+.p-r{background:var(--red-l);color:var(--red);}
+.p-g{background:var(--gray-l);color:var(--gray);}
+table.tb{width:100%;border-collapse:collapse;font-size:12.5px;margin:10px 0;}
+.tb th{background:var(--blue-d);color:#fff;text-align:left;padding:7px 10px;font-weight:600;white-space:nowrap;}
+.tb td{border-bottom:1px solid var(--line);padding:7px 10px;color:var(--ink2);line-height:1.55;vertical-align:top;}
+.tb tr:nth-child(even) td{background:#f8fafc;}
+.note{font-size:12.5px;color:var(--gray);line-height:1.65;background:var(--gray-l);border-left:3px solid var(--line);padding:10px 14px;border-radius:0 8px 8px 0;margin-top:12px;}
+.note b{color:var(--ink2);}
+.warn{background:var(--red-l);border-left:3px solid var(--red);color:#7a2a22;}
+.warn b{color:#7a2a22;}
+.req{border:1px solid var(--line);border-radius:12px;margin:14px 0;overflow:hidden;}
+.req .rh{background:var(--blue-l);padding:10px 16px;display:flex;gap:12px;align-items:center;flex-wrap:wrap;}
+.req .rh .id{font-family:Consolas,monospace;font-weight:700;color:var(--blue-d);font-size:13px;}
+.req .rh .ti{font-size:14px;font-weight:700;color:var(--ink);}
+.req .rb{padding:12px 16px;}
+.req .rb p{font-size:12.5px;color:var(--ink2);margin-bottom:5px;}
+.req .rb b{color:var(--ink);}
+.req .rb ul{padding-left:18px;margin:4px 0 8px;}
+.req .rb li{font-size:12.5px;color:var(--ink2);margin-bottom:3px;}
+code{font-family:Consolas,monospace;font-size:11.5px;background:var(--gray-l);padding:1px 5px;border-radius:4px;color:var(--blue-d);}
+pre{background:#1e2430;color:#d8e2f0;border-radius:8px;padding:12px 16px;font-size:11.5px;line-height:1.6;overflow-x:auto;font-family:Consolas,monospace;}
+.kpi{display:flex;gap:14px;flex-wrap:wrap;margin:12px 0;}
+.kpi .k{flex:1;min-width:140px;background:var(--blue-l);border-radius:10px;padding:11px 14px;}
+.kpi .k b{display:block;font-size:22px;color:var(--blue-d);font-weight:700;}
+.kpi .k span{font-size:12px;color:var(--ink2);}
+ul.cl{padding-left:18px;}
+ul.cl li{font-size:13px;color:var(--ink2);margin-bottom:5px;line-height:1.65;}
+ul.cl li b{color:var(--ink);}
+footer.rpt{font-size:12px;color:var(--gray);text-align:center;margin-top:8px;}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="rpt">
+  <span class="badge">GEWU ONTOLOGY PLATFORM · V3.0 REQUIREMENTS</span>
+  <h1>本体平台 V3.0 需求列表</h1>
+  <div class="sub">基于 2026-12-18 全量代码核实与协同机制评估。核心主题：<b>MCP 强制用户认证 + 权限交集收敛 + 人级归因与数据出口审计</b>——可追责「谁、通过什么工具、访问了平台、取走了什么数据」；并覆盖当日发现的通知、安全、并发、审批治理、可运营性缺口。</div>
+  <div class="meta">
+    <div><b>基线版本</b>v2.0.1</div>
+    <div><b>需求总数</b>30 项 · 6 大主题</div>
+    <div><b>证据基线</b>代码逐条核实（文件:行号）</div>
+    <div><b>日期</b>2026-12-18</div>
+    <div><b>状态</b>已确认 · 2026-12-18</div>
+  </div>
+</header>
+
+<!-- ========== 1 事实基线与断言澄清 ========== -->
+<section id="s1">
+  <h2><span class="no">01</span>事实基线：对「MCP 带用户 token」的核实结论</h2>
+  <div class="note warn"><b>需要澄清的断言：</b>「MCP 访问时是带了用户 token 的」——在当前 v2.0.1 代码中<b>不成立</b>。MCP 端点被全局鉴权<b>放行</b>，只接受两类token：① 项目静态 legacy token；② 服务账号 token（<code>mcp_sa_…</code>）。用户 JWT 即便传入也不被 MCP 校验。代码两处自证：<code>mcp_server/__init__.py:1521-1522</code>「MCP token 为项目级无用户映射」、<code>:1784-1786</code>「MCP 层无用户会话」。<br>
+  <b>因此缺口比"带了没记"更根本：入口没有用户身份。</b>需求方向正确，但补法不是"在审计里加个字段"，而是先建身份入口、再建审计链、最后补数据出口还原。</div>
+
+  <table class="tb">
+    <tr><th style="width:180px">核实项</th><th>当前实现（证据）</th><th style="width:220px">V3.0 要改成的目标</th></tr>
+    <tr><td>MCP 鉴权身份</td><td>只有机器身份：服务账号 token（sha256 恒时比对，<code>:728-736</code>）与 legacy 静态 token（明文，<code>:756-768</code>）；用户 JWT 被 <code>auth/__init__.py:64</code> 列入 PUBLIC_PREFIXES 放行</td><td><b>强制</b>双身份：机器（载体）+ 终端用户（主体），匿名一律 401；不再全局放行</td></tr>
+    <tr><td>用户身份入口</td><td>无。全库无 <code>X-User-*</code>、无 token user claim、无 <code>arguments.user</code>；stdio 桥仅带静态 token（<code>mcp_stdio_bridge.py:49-82</code>）</td><td><b>首次使用弹出用户名密码认证</b>，平台签发绑定 user_id 的用户级 MCP token；AI 平台不自行报用户身份</td></tr>
+    <tr><td>工具调用审计</td><td><code>mcp_tool_call</code>：actor=<code>mcp:&lt;name&gt;</code>，detail 仅 tool/ontology_id/action_id/capability 四字段（<code>:833-845</code>）</td><td>扩展：actor_user + mcp_account + 完整参数 + 结果摘要 + 耗时 + trace_id</td></tr>
+    <tr><td>legacy 链路审计</td><td>仅 <code>mcp_legacy_token_used</code>，连工具级明细都没有（<code>:761-763</code>）</td><td>补齐工具级审计 或 加速下线（2027-01-25 强制截止）</td></tr>
+    <tr><td>数据出口还原</td><td><code>instance_get</code> 只记 object_type/行数/分页（<code>core/trace.py:273-289</code>）；<code>capability_call</code> 有 inputs/value 但在 trace_logs 不在 MCP 审计；<code>term_lookup</code> 只记数量与规模</td><td>新增结果摘要：行数、实例 ID 列表、字段键、脱敏值；事后可回答"取走了什么"</td></tr>
+    <tr><td>创建人元数据</td><td>服务账号有 <code>created_by</code>（真人 username，<code>:919</code>），但仅创建时快照，运行期不参与归因；同一 token 多人共享时无法定位发起者</td><td>运行期穿透到终端用户，不再依赖 created_by 推断</td></tr>
+  </table>
+  <div class="note"><b>归因目标态（需求验收口径）：</b>出现「谁用 AI 问了敏感数据」追责时，平台审计应能回答四问——<b>who</b>（终端用户 username + 所属部门）、<b>how</b>（经哪个服务账号 / 哪条 MCP 链路）、<b>what</b>（调用了哪个工具、传了什么参数）、<b>which data</b>（返回行数、实例 ID 列表、涉及字段、是否含敏感标记字段）。<br><b>权限侧同时可验证：</b>任一次调用都能反算「该用户当时的有效动作集」，证明其未越权（见 A09/A10）。</div>
+</section>
+
+<!-- ========== 2 需求总览 ========== -->
+<section id="s2">
+  <h2><span class="no">02</span>需求总览</h2>
+  <p class="lead">P0 = 安全/审计硬门槛（V3.0 必须） · P1 = 协同体验（V3.0 应交付） · P2 = 规模化能力（V3.0 可选/排期）。主线共 35 项；另有产品方向第二轨 3 项（承 wiki 版本规划，排期另定）。</p>
+  <table class="tb">
+    <tr><th style="width:130px">主题</th><th style="width:60px">数量</th><th>需求编号与名称</th><th style="width:90px">优先级</th></tr>
+    <tr><td><b>A · MCP 认证、权限收敛与审计</b></td><td>10 项</td><td>A01 强制用户认证 · A02 用户级 MCP token · A03 身份真实性保证 · A04 审计字段扩展 · A05 数据出口摘要 · A06 legacy 链路审计补齐 · A07 敏感数据访问告警 · A08 审计查询与导出 · <b>A09 权限交集收敛</b> · <b>A10 越权回归测试</b></td><td><span class="pill p-r">P0</span></td></tr>
+    <tr><td><b>B · 通知与审批治理</b></td><td>5 项</td><td>B01 站内信 · B02 用户邮箱与邮件通知 · B03 变更单指定审批人 · B04 待办聚合与 SLA · B05 不兼容变更通告</td><td><span class="pill p-a">P1</span></td></tr>
+    <tr><td><b>C · 身份生命周期与安全</b></td><td>5 项</td><td>C01 凭据加密默认开启 · C02 删除用户级联补全 · C03 grant 有效期 · C04 owner 悬空治理 · C05 服务账号接入审计强化</td><td><span class="pill p-r">P0</span> / <span class="pill p-a">P1</span></td></tr>
+    <tr><td><b>D · 并发与一致性</b></td><td>4 项</td><td>D01 前端乐观锁闭环 · D02 影响面告知 · D03 对齐阈值与改名建议 · D04 跨项目依赖影响</td><td><span class="pill p-a">P1</span> / <span class="pill p-b">P2</span></td></tr>
+    <tr><td><b>E · 可运营性</b></td><td>3 项</td><td>E01 用量看板 · E02 MCP 限流与配额 · E03 SLA 报告导出</td><td><span class="pill p-b">P2</span></td></tr>
+    <tr><td><b>F · 权限颗粒度与合规</b></td><td>3 项</td><td>F01 对象级编辑权限 · F02 数据脱敏与留存策略 · F03 口径登记与决策留痕</td><td><span class="pill p-b">P2</span></td></tr>
+    <tr><td><b>G · 能力边界与可维护性</b></td><td>3 项</td><td>G01 PATCH 删除实例属性键（HF-10） · G02 反解/预算算子与工具（HF-12） · G03 映射语义承载层：字典接执行链 + field_map 模板化（HF-14）</td><td><span class="pill p-a">P1</span> / <span class="pill p-b">P2</span></td></tr>
+    <tr><td><b>P2 候选（V2.1 降级遗留）</b></td><td>2 项</td><td>反向暴露（编排暴露为 skill） · 物化快照/派生图（性能选项）</td><td><span class="pill p-b">P2 候选</span></td></tr>
+    <tr><td><b>产品方向第二轨（承 wiki 版本规划）</b></td><td>3 项</td><td>BI 可视化消费 · 本体资产市场与模板库共享 · 更多数据接入适配器</td><td>排期另定</td></tr>
+  </table>
+  <div class="kpi">
+    <div class="k"><b>35</b><span>主线需求数</span></div>
+    <div class="k" style="background:var(--red-l)"><b style="color:var(--red)">15</b><span style="color:var(--ink2)">P0 硬门槛</span></div>
+    <div class="k" style="background:var(--amber-l)"><b style="color:var(--amber)">11</b><span style="color:var(--ink2)">P1 协同体验</span></div>
+    <div class="k" style="background:var(--blue-l)"><b>9</b><span style="color:var(--ink2)">P2 与候选</span></div>
+  </div>
+</section>
+
+<!-- ========== 3 主题A 详解 ========== -->
+<!-- ========== 3 主题A 详解 ========== -->
+<section id="s3">
+  <h2><span class="no">03</span>主题 A（P0）：MCP 强制认证、权限交集收敛与数据出口审计 —— 本次核心</h2>
+  <p class="lead">目标：AI 平台不再是无权限后门——用户必须认证、权限必须收敛、调用必须可追责。前提是先建强制身份入口（A01–A03），再按现有权限函数做交集收敛（A09–A10），最后扩审计（A04–A08）。</p>
+
+  <h3>强制认证 + 权限交集收敛模型（A01–A03、A09 目标态）</h3>
+<pre>① 首次使用：AI 平台引导用户到平台登录 → 输入用户名密码 → 平台签发 user-scoped MCP token
+② 每次调用：token 解出 user_id → 平台按用户重算权限（复用现有函数）
+③ 权限收敛：最终可执行 = 用户有效动作 ∩ 服务账号 role/scopes ∩ 项目可见性
+④ 全链审计：who（人）+ how（机器/账号）+ what（工具/参数）+ which data（出口摘要）
+
+现有可复用判定（无需新造权限模型）：
+  auth/__init__.py:607   effective_actions(user, project_id, ontology_id)
+  tenant.py:139          can_access_project(user, project)
+  tenant.py:231          effective_project_actions(user, project, ont)
+  tenant.py:349          schema_visible(user, project, ont)
+  tenant.py:386          can_write_schema(user, project_id, ont)</pre>
+
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-A01</span><span class="ti">MCP 强制用户认证（取消全局放行）</span><span class="pill p-r">P0</span><span class="pill p-g">依赖：无</span></div>
+    <div class="rb">
+      <p><b>背景：</b><code>auth/__init__.py:64</code> 将 <code>/mcp/*</code> 列入 PUBLIC_PREFIXES，AI 平台无需任何用户身份即可调用。</p>
+      <p><b>需求：</b>① 取消 <code>/mcp/*</code> 全局放行；AI 平台首次使用时引导用户到平台认证页<b>输入用户名密码</b>（可复用现有登录接口），平台签发 user-scoped MCP token；② 无有效用户身份的 MCP 调用一律 <b>401</b>；③ 保留服务账号作为机器载体，但机器身份单独不足以放行。</p>
+      <p><b>验收：</b>匿名调用 401；仅持旧服务账号 token 无用户身份 401；完成用户名密码认证后可用。</p>
+    </div>
+  </div>
+
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-A02</span><span class="ti">用户级 MCP token（主凭证）</span><span class="pill p-r">P0</span><span class="pill p-g">依赖：A01</span></div>
+    <div class="rb">
+      <p><b>需求：</b>token 与 user_id 一对一绑定（服务端存 sha256，复用 <code>sha256_hex</code>），含过期与吊销；token 内可含 user_id / 签发时间 / 作用域版本，但<b>权限不固化在 token 里</b>——每次调用按用户实时重算（见 A09），避免权限变更后旧 token 仍有效。</p>
+      <p><b>验收：</b>吊销后所有调用 401；用户权限被调低后，未重新签发的 token 立即按新权限受限。</p>
+    </div>
+  </div>
+
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-A03</span><span class="ti">身份真实性保证（防 AI 平台代填）</span><span class="pill p-r">P0</span><span class="pill p-g">依赖：A01/A02</span></div>
+    <div class="rb">
+      <p><b>需求：</b>① 用户身份来自<b>平台签发的 token</b>，不采信 AI 平台自报的 <code>X-User-Id</code>（header 方案仅可作为调试辅助，不得作为授权依据）；② stdio 桥同步支持用户级 token；③ 防重放：token 绑定签发会话/nonce，过期即失效。</p>
+      <p><b>验收：</b>伪造 header 中的 user_id 提权被拒；重放过期 token 被拒；stdio 桥的用户身份与审计一致。</p>
+    </div>
+  </div>
+
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-A09</span><span class="ti">权限交集收敛：用户 A 只能做 A 有权的事</span><span class="pill p-r">P0</span><span class="pill p-g">依赖：A01–A03</span></div>
+    <div class="rb">
+      <p><b>背景：</b>现 <code>_call_denied</code>（<code>mcp_server/__init__.py:792-831</code>）只按服务账号 role/scopes 放行，<b>完全不看用户</b>——服务账号 role=execute 时，任何拿到 token 的人都能调写工具，这正是要堵的后门。</p>
+      <p><b>需求（四层收敛，逐层取交集）：</b></p>
+      <ul>
+        <li><b>工具层：</b>按用户有效动作过滤——viewer 用户即使经 execute 服务账号，也只能看到/调用查询类工具；写类工具（<code>instance_upsert</code>/<code>capability_call</code>/<code>action_invoke</code>）对用户无 write/review 动作时直接不暴露（tools/list 不返回、tools/call 拒绝）。</li>
+        <li><b>本体/项目层：</b>用户身份 <code>can_access_project</code> + <code>schema_visible</code> 判定；服务账号 scopes 只是上界，<b>scopes 内但用户无可见性的本体一律拒绝</b>，且空参枚举不得泄露无可见性本体的存在。</li>
+        <li><b>数据层：</b><code>instance_get</code> 等查询按用户权限过滤实例与字段——用户看不到无可见性本体的实例、敏感字段按 A07 脱敏或隐藏；联邦读现 <code>user_id=None</code>（<code>:1529</code>）须改为真实 user_id 并参与过滤。</li>
+        <li><b>动作层：</b><code>capability_call</code>/<code>action_invoke</code> 调用前按用户重算 <code>effective_actions</code>/<code>effective_project_actions</code>，无对应动作 403。</li>
+      </ul>
+      <p><b>验收：</b>viewer 用户经 execute 账号调用写工具被拒；项目外/scopes 外本体被拒且不泄露存在性；低权用户查询结果不含高权字段。</p>
+    </div>
+  </div>
+
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-A10</span><span class="ti">越权回归测试（CI 强制门禁）</span><span class="pill p-r">P0</span><span class="pill p-g">依赖：A09</span></div>
+    <div class="rb">
+      <p><b>需求：</b>建立自动化越权测试集并纳入 CI：① viewer 用户经 execute 账号不能调写工具；② 用户不在项目内不能访问其本体（含空参枚举不泄露）；③ scopes 内但用户无可见性的本体被拒；④ 跨项目/跨用户实例不可见；⑤ 伪造 header 提权被拒；⑥ 权限调低后旧 token 即时受限。任一失败阻断发布。</p>
+      <p><b>验收：</b>CI 报告显式列出 6 类越权用例全部通过；新增权限相关功能必须补对应用例。</p>
+    </div>
+  </div>
+
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-A04</span><span class="ti">MCP 工具调用审计字段扩展</span><span class="pill p-r">P0</span><span class="pill p-g">依赖：A01/A03/A09</span></div>
+    <div class="rb">
+      <p><b>背景：</b><code>mcp_tool_call</code> 现仅记 tool/ontology_id/action_id/capability 四字段，actor 为 <code>mcp:&lt;name&gt;</code>（<code>:833-845</code>）。</p>
+      <p><b>需求：</b>扩展为：<code>actor_user</code>（username）、<code>user_dept</code>、<code>mcp_account</code>、<code>role</code>、<code>tool</code>、<code>arguments</code>（脱敏）、<code>effective_actions</code>（调用时刻用户有效动作快照）、<code>ontology_id</code>、<code>result_digest</code>、<code>latency_ms</code>、<code>trace_id</code>、<code>channel</code>、<code>ts</code>。机器身份与人身份并存，<b>人身份为主</b>。</p>
+      <p><b>验收：</b>任一次 tools/call 后可按 username 定位到人并验证其未越权。</p>
+    </div>
+  </div>
+
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-A05</span><span class="ti">数据出口摘要（回答"取走了什么"）</span><span class="pill p-r">P0</span><span class="pill p-g">依赖：A04</span></div>
+    <div class="rb">
+      <p><b>背景：</b><code>instance_get</code> 只记行数/分页（<code>core/trace.py:273-289</code>），<code>capability_call</code> 的 inputs/value 仅在过程链、不在审计，<code>term_lookup</code> 只记数量——事后无法还原数据内容。</p>
+      <p><b>需求：</b>所有查询类工具统一写 <code>result_digest</code>：① 返回行数；② 实例 ID 列表（或前 N 个 + 总数）；③ 涉及字段键列表；④ 命中敏感标记字段的数量与字段名；⑤ 数值型结果的最小/最大/求和摘要（不记明文业务值）。</p>
+      <p><b>验收：</b>抽查一次 instance_get，审计可列出返回实例 ID 与字段键。</p>
+    </div>
+  </div>
+
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-A06</span><span class="ti">legacy token 链路审计补齐 + 强制下线</span><span class="pill p-r">P0</span><span class="pill p-g">依赖：A04</span></div>
+    <div class="rb">
+      <p><b>背景：</b>legacy 静态 token 无工具级审计，只有 <code>mcp_legacy_token_used</code>（<code>:761-763</code>）——当前最大审计盲区，且它天然无用户身份、需优先淘汰。</p>
+      <p><b>需求：</b>① 过渡期内 legacy 每次 tools/call 按 A04 写审计（user 字段标记「无用户身份」）；② 2027-01-25 后强制 401；③ 后台显示仍有 legacy 调用的项目清单推动迁移。</p>
+    </div>
+  </div>
+
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-A07</span><span class="ti">敏感数据访问告警</span><span class="pill p-r">P0</span><span class="pill p-g">依赖：A05/A09</span></div>
+    <div class="rb"><p><b>需求：</b>① 本体/属性可标记「敏感」；② MCP 查询命中敏感字段或单次返回超阈值（可配）时实时告警（接 B01/B02），并记录 who/what/which；③ 敏感字段按用户权限脱敏或隐藏（与 A09 数据层收敛联动）。</p></div>
+  </div>
+
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-A08</span><span class="ti">MCP 审计查询与导出（面向合规/管理员）</span><span class="pill p-r">P0</span><span class="pill p-g">依赖：A04/A05</span></div>
+    <div class="rb"><p><b>需求：</b>新增「MCP 访问审计」视图：按终端用户、服务账号、工具、本体、时间范围、敏感标记过滤；导出 CSV/JSONL 用于追责取证；保留 append-only 与 90+ 天留存。</p>
+    <p><b>验收：</b>给定 username + 时间范围，导出其所有 MCP 调用及数据出口摘要。</p></div>
+  </div>
+</section>
+
+<section id="s4">
+  <h2><span class="no">04</span>主题 B（P1）：通知与审批治理</h2>
+  <div class="note">口径：渠道部沟通材料已按「完善后状态」表述（注册邮箱 + 站内信 + 自动邮件）。本主题即把该承诺落地为需求。</div>
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-B01</span><span class="ti">站内信（通知中心）</span><span class="pill p-a">P1</span></div>
+    <div class="rb"><p><b>需求：</b>后端事件队列 + 前端铃铛/未读角标；事件源复用 A07 告警与各业务动作。</p>
+    <p><b>验收：</b>变更单待审、会签请求、成员变更、token 到期等事件在站内信可见且可标记已读。</p></div>
+  </div>
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-B02</span><span class="ti">用户邮箱字段 + 邮件通知</span><span class="pill p-a">P1</span></div>
+    <div class="rb"><p><b>需求：</b>① 用户注册/资料增加必填邮箱字段；② 站内信事件可配置为同步发邮件；③ 敏感/超时事件默认发邮件。</p>
+    <p><b>验收：</b>新注册用户必须填邮箱；触发会签请求时收件箱收到邮件。</p></div>
+  </div>
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-B03</span><span class="ti">变更单指定审批人 + 项目默认审核人</span><span class="pill p-a">P1</span></div>
+    <div class="rb"><p><b>背景：</b><code>ChangesetCreate</code> 无审批人字段，任何有 review 权者均可批。</p>
+    <p><b>需求：</b>变更单加可选 <code>requested_approver</code>（提示性，不排他）；项目级设默认审核人；指派写入审计。</p></div>
+  </div>
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-B04</span><span class="ti">待办聚合 + SLA 标红</span><span class="pill p-a">P1</span><span class="pill p-g">依赖：B01</span></div>
+    <div class="rb"><p><b>需求：</b>项目面板聚合待审变更单/待会签/待审实例候选 + 滞留时长；SLA 阈值可配，超时标红并触发通知。</p></div>
+  </div>
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-B05</span><span class="ti">不兼容变更自动通告消费方</span><span class="pill p-a">P1</span><span class="pill p-g">依赖：B01/B02/A08</span></div>
+    <div class="rb"><p><b>需求：</b>major 版本发布时，自动向共享方与消费项目（含 MCP 消费方）发通告（站内信+邮件），列变更前后 diff 与影响面；接 D02 影响面分析结果。</p></div>
+  </div>
+</section>
+
+<!-- ========== 5 主题C ========== -->
+<section id="s5">
+  <h2><span class="no">05</span>主题 C（P0/P1）：身份生命周期与安全</h2>
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-C01</span><span class="ti">凭据加密默认开启</span><span class="pill p-r">P0</span></div>
+    <div class="rb"><p><b>背景：</b><code>config.py:80</code> <code>CREDENTIAL_ENCRYPTION_ENABLED</code> 默认 False，用户 LLM key 明文落盘。</p>
+    <p><b>需求：</b>生产默认 True；已落盘 key 提供一次性轮换工具；密钥派生与轮换文档化。</p></div>
+  </div>
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-C02</span><span class="ti">删除用户级联补全</span><span class="pill p-r">P0</span></div>
+    <div class="rb"><p><b>背景：</b><code>auth/__init__.py:576-600</code> 只清项目成员名单，不清服务账号 token、LLM secret、owner 项目。</p>
+    <p><b>需求：</b>删用户时级联：禁用其创建的服务账号（含 A02 用户级 token）+ 归档 LLM secret + owner 项目打「悬空」标记强制移交。</p>
+    <p><b>验收：</b>删测试用户后其 token 调用 401、secret 移出活跃目录、项目出现移交提醒。</p></div>
+  </div>
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-C03</span><span class="ti">显式 grant 有效期</span><span class="pill p-a">P1</span></div>
+    <div class="rb"><p><b>需求：</b>grant 数据结构（现仅 scope/target/level，<code>schemas/auth.py:20-23</code>）加 <code>expires_at</code>；到期自动失效并审计；支持临时授权。</p></div>
+  </div>
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-C04</span><span class="ti">owner 悬空治理</span><span class="pill p-a">P1</span><span class="pill p-g">依赖：C02</span></div>
+    <div class="rb"><p><b>需求：</b>项目 owner 被删/转岗后，项目进入「待移交」态，admin 待办聚合可见；移交前只读或限制变更发布。</p></div>
+  </div>
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-C05</span><span class="ti">服务账号运行期归属审计强化</span><span class="pill p-r">P0</span><span class="pill p-g">依赖：A01</span></div>
+    <div class="rb"><p><b>背景：</b><code>created_by</code> 仅是创建快照，同一 token 多人共享时无法定位发起者。</p>
+    <p><b>需求：</b>服务账号记录增加「最近使用者（终端用户）」「最近调用时间」；当发现 token 被多个 user_id 使用时告警（共享 token 风险）。</p></div>
+  </div>
+</section>
+
+<!-- ========== 6 主题D/E/F ========== -->
+<section id="s6">
+  <h2><span class="no">06</span>主题 D / E / F / G：并发、可运营性、权限与合规、能力边界</h2>
+  <h3>主题 D · 并发与一致性</h3>
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-D01</span><span class="ti">前端乐观锁闭环</span><span class="pill p-a">P1</span></div>
+    <div class="rb"><p><b>背景：</b>后端有 If-Match + 409 STALE_ONTOLOGY，前端不发 If-Match、无 409 专门处理。</p>
+    <p><b>需求：</b>编辑态记录 <code>updated_at</code> 并随 PATCH 发送 If-Match；409 时拉取最新版做字段级 diff，弹「基于最新版合并」面板。</p></div>
+  </div>
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-D02</span><span class="ti">影响面告知（变更前）</span><span class="pill p-a">P1</span></div>
+    <div class="rb"><p><b>需求：</b>不兼容变更前列出受影响实例/项目/消费方并随变更单展示；接 B05 通告。</p></div>
+  </div>
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-D03</span><span class="ti">对齐阈值与自动改名建议</span><span class="pill p-b">P2</span></div>
+    <div class="rb"><p><b>背景：</b>对齐候选无显式阈值（&gt;0 全列 top20）；会上承诺的"自动改名建议"未实现。</p>
+    <p><b>需求：</b>设可配置信度阈值（如 ≥0.6 标"疑似同一"）；实现改名建议（人工确认后执行，不自动落库）。</p></div>
+  </div>
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-D04</span><span class="ti">跨项目依赖影响分析</span><span class="pill p-b">P2</span></div>
+    <div class="rb"><p><b>需求：</b>融合记录可追溯来源；增加"引用本项目本体的其他项目/消费方"视图，支持变更影响评估。</p></div>
+  </div>
+
+  <h3>主题 E · 可运营性</h3>
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-E01</span><span class="ti">用量看板</span><span class="pill p-b">P2</span><span class="pill p-g">依赖：A08</span></div>
+    <div class="rb"><p><b>需求：</b>基于审计聚合：项目活跃、MCP 调用 top 消费方（按用户/账号）、健康度趋势、pending 积压；admin 视图。</p></div>
+  </div>
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-E02</span><span class="ti">MCP 限流与配额</span><span class="pill p-b">P2</span><span class="pill p-g">依赖：E01</span></div>
+    <div class="rb"><p><b>需求：</b>服务账号/用户级令牌桶 + 日调用上限，超限 429 + 审计；阈值可配。</p></div>
+  </div>
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-E03</span><span class="ti">SLA 报告导出</span><span class="pill p-b">P2</span><span class="pill p-g">依赖：E01</span></div>
+    <div class="rb"><p><b>需求：</b>可用率/P95 时延/调用量周报导出，作为渠道部环境 SLA 附件。</p></div>
+  </div>
+
+  <h3>主题 F · 权限颗粒度与合规</h3>
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-F01</span><span class="ti">对象级编辑权限</span><span class="pill p-b">P2</span></div>
+    <div class="rb"><p><b>需求：</b>本体内指定对象仅部分成员可编辑（字段级合理降级）；评估 SHACL 约束、导入映射、MCP 工具过滤三层链路改造。</p></div>
+  </div>
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-F02</span><span class="ti">数据脱敏与留存策略</span><span class="pill p-b">P2</span><span class="pill p-g">依赖：A07</span></div>
+    <div class="rb"><p><b>需求：</b>对象/属性级脱敏规则（对 MCP 出口生效）；实例留存期限与删除请求流程。</p></div>
+  </div>
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-F03</span><span class="ti">口径登记与决策留痕</span><span class="pill p-b">P2</span></div>
+    <div class="rb"><p><b>需求：</b>以平台实例承载「指标→定义→责任部门→决策记录」；复用变更单 diff/会签/审计作为决策留痕链。</p></div>
+  </div>
+
+  <h3>主题 G · 能力边界与可维护性（2026-12-18 自 hotfix 登记合入）</h3>
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-G01</span><span class="ti">PATCH 删除实例属性键（HF-10）</span><span class="pill p-b">P2</span></div>
+    <div class="rb">
+      <p><b>背景：</b><code>PATCH /api/ingest/instances/{id}</code> 传 <code>{"attr_x": null}</code> 被 SHACL 拒（Value is not Literal），无删键语法；「清空写死对照值」只能走 breaking changeset 删属性（hotfix.md §12.3）。</p>
+      <p><b>需求：</b>支持 <code>{"patch": {"attr_x": {"__delete__": true}}}</code> 或显式 <code>delete_attrs</code> 数组，配套字段级变更审计。</p>
+      <p><b>验收：</b>删键成功且审计留痕；其余字段不受影响；SHACL 复检通过。</p>
+    </div>
+  </div>
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-G02</span><span class="ti">反解/预算算子与工具（HF-12 能力边界）</span><span class="pill p-b">P2</span></div>
+    <div class="rb">
+      <p><b>背景：</b><code>opl-expr</code> 白名单无循环/递归/排序/区间匹配/argmax/组合枚举；<code>action_engine</code> 不产生/不计算数值；编排层 no-code 红线。T7 反解、T8 预算目前只能以平台外工具绕过（<code>cost_baseline_kit/tools_reverse.py</code>、<code>tools_budget.py</code>）（hotfix.md §14.6）。</p>
+      <p><b>需求：</b>扩展表达式层 <code>argmax</code>（候选集取最优）、<code>within_tol</code>（区间匹配）、组合枚举算子；或新增 MCP 工具 <code>reverse_lookup</code> / <code>knapsack_solve</code>。涉及 expr_parser.py 白名单 + expr_eval.py 求值器，属代码改动须走审批；北向设计见 <code>docs/北向接口开发-能力层与业务逻辑层扩展.md</code>。</p>
+      <p><b>验收：</b>反解（已知报价反查机型/条款）与预算（组合枚举＋背包取最优）可在平台内完成，结果与平台外工具一致。</p>
+    </div>
+  </div>
+  <div class="req">
+    <div class="rh"><span class="id">V3.0-G03</span><span class="ti">映射语义承载层：字典接执行链 + field_map 模板化（HF-14）</span><span class="pill p-a">P1</span></div>
+    <div class="rb">
+      <p><b>背景：</b>源表字段/口径到本体属性的映射语义全部由 field_map（导入请求体，事后不留痕）与能力表达式（变更需重发布＋回归）承担；数据字典页为空、零消费（hotfix.md §14.9，P1 可维护性/长期运营）。</p>
+      <p><b>需求（3 项修复意见）：</b>① lookup 前接入字典别名归一化（字典变更即时生效、不触发能力版本变更）；② field_map 固化为可复用映射模板（UI 可查/可编辑/可套用）；③ 表达式瘦身（别名归一化移入字典后只留计算口径）。</p>
+      <p><b>边界约定：</b>值级别名进字典、计算口径留表达式，禁止把逻辑写进字典造成两层真相。</p>
+    </div>
+  </div>
+
+  <h3>P2 候选（V2.1 评审降级、至今未排期）</h3>
+  <div class="note"><b>反向暴露</b>（V2-14 需求 7 可选项，TP-14-13/TC-14-13）：已发布编排暴露为 AI 平台的单个工具/skill，多步流程对 Agent 呈原子能力，形成 skill↔编排双向闭环。<br>
+  <b>物化快照/派生图</b>（V2-02 可选项，TP-02-12/TC-02-12）：性能选项——派生图显式开启、标「派生数据非权威」、源本体变更后重建，默认关闭。<br>
+  同批降级的 V2-19（模板网络加载）与 V2-10（JSONL 旁路日志）已随 M4-F/M4-G 交付，仅此两项未实施（TASK_CHECKPOINT 无实施记录）。V3.0 排期时一并评估。</div>
+
+  <h3>产品方向第二轨（承 wiki 版本规划基线，化解版本口径冲突）</h3>
+  <div class="note" style="background:var(--blue-l);border-left:3px solid var(--blue);color:var(--ink2);">
+  <b>背景：</b>wiki《范围与版本规划》、PRD、设计方案 §2.2/§7.3 对 V3.0 的原定义是「BI 消费、资产市场/模板库、更多适配器」；本清单 A–G 为安全与治理专项（源自 2026-12-18 深度评估与渠道部 14 问）。经 2026-12-18 用户确认合并，V3.0 定为<b>双轨</b>：<br>
+  <b>轨一 · 安全与治理专项</b>（A–G 共 35 项，三条安全红线已确认）——本清单主体；<br>
+  <b>轨二 · 产品方向</b>（承 wiki 基线 3 项，排期另定）：① BI 可视化消费能力；② 本体资产市场与模板库共享；③ 更多数据接入适配器。<br>
+  轨二不改变轨一优先级，两轨可并行推进；轨二立项前需另行细化需求。</div>
+</section>
+
+<!-- ========== 7 路线与决策 ========== -->
+<section id="s7">
+  <h2><span class="no">07</span>实施路线与依赖</h2>
+  <table class="tb">
+    <tr><th style="width:110px">批次</th><th style="width:250px">需求</th><th>说明</th></tr>
+    <tr><td><b>V3.0-A 批（认证+权限+审计硬门槛）</b></td><td>A01→A02→A03→<b>A09→A10</b>→A04→A05→A06→A07→A08 + C01/C02/C05</td><td>先建强制认证（A01-03），立刻做权限交集收敛与越权门禁（A09-10），再扩审计（A04-05）、补 legacy 盲区（A06）、告警与查询（A07-08）</td></tr>
+    <tr><td><b>V3.0-B 批（协同体验）</b></td><td>B01→B02→B03/B04→B05 + D01/D02 + C03/C04</td><td>通知中心是 B04/B05 前置；D02 影响面是 B05 前置；按此顺序交付</td></tr>
+    <tr><td><b>V3.0-C 批（规模化）</b></td><td>E01→E02/E03 + D03/D04 + F01/F02/F03</td><td>用量看板是限流/SLA 前置；对象级权限与脱敏评估后启动</td></tr>
+    <tr><td><b>V3.0-D 批（能力边界与可维护性，2026-12-18 合入）</b></td><td>G03→G01/G02 + P2 候选评估</td><td>G03 字典接执行链为 P1（HF-14 登记）；G01/G02 属代码改动须审批；反向暴露/物化快照随 V3.0 排期评估</td></tr>
+  </table>
+  <h3>确认结论（2026-12-18）</h3>
+  <div class="note" style="background:var(--teal-l);border-left:3px solid var(--teal);color:var(--ink2);"><b>已确认并锁定为 V3.0 安全红线：</b><br>
+  ① <b>强制用户认证</b>——首次使用提示输入用户名密码，平台签发绑定 user_id 的 MCP token；匿名或仅持机器 token 一律 401，AI 平台绝不能成为无权限后门。<br>
+  ② <b>权限交集收敛（A09）</b>——用户 A 经 MCP 只能执行 A 自身具备权限的功能、只能看到 A 有权看到的内容；最终权限 = <b>用户有效动作 ∩ 服务账号 role/scopes ∩ 项目可见性</b>，取交集；服务账号 role=execute 但用户为 viewer 时，写工具必须不可用。<br>
+  ③ <b>人级归因与数据出口审计</b>——记录谁、经哪个账号、用什么工具、访问了什么、取走了什么数据；不采信 AI 平台自报身份。<br>
+  以上三条为不可妥协的实现口径，后续设计与实施均以此为准。</div>
+  <div class="note"><b>合并记录（2026-12-18 下午，wiki 遗留审计）：</b>经用户确认，将四类遗留合入本清单——① hotfix 登记的 HF-10/HF-12/HF-14 → 新主题 G（3 项）；② V2.1 降级未排期的 P2 候选（反向暴露、物化快照）→ 候选块；③ wiki 原 V3.0 产品方向（BI 消费/资产市场/适配器）→ 第二轨；④ M4-K 明确不做的「自定义工具注册」暂不纳入（工具级 scope 已被 A09 吸收大半）。主线 30→35 项。</div>
+  <h3>实施时待细化的技术细节（不影响已确认口径）</h3>
+  <ul class="cl">
+    <li><b>① 认证流程细节（A01/A02）：</b>强制路径已确认（首次用户名密码认证 + 平台签发 user-scoped token，不采信 AI 平台自报 header）。实施细化：认证 UI 用平台登录页跳转还是内嵌授权页？token 有效期与静默续期策略？</li>
+    <li><b>② 权限交集口径（A09）：</b><b>已确认</b>——「最终权限 = 用户有效动作 ∩ 服务账号 role/scopes ∩ 项目可见性，取交集」为唯一口径；服务账号 role=execute 但用户为 viewer 时写工具必须不可用（不接受「账号有权限即可」）。实施细化：交集判定的缓存与性能策略。</li>
+    <li><b>③ 数据出口摘要的边界（A05）：</b>记录「实例 ID 列表 + 字段键 + 数值摘要」不记明文业务值——是否满足追责需要？若需记录完整返回值，存储与脱敏成本显著上升。</li>
+    <li><b>④ legacy token 强制截止（A06）：</b>2027-01-25 后 401 拒绝——渠道部与现有 AI 平台是否都已迁完？是否需要宽限期？</li>
+    <li><b>⑤ 对象级权限（F01）与字段级权限：</b>本次只做对象级降级，字段级是否明确排除在 V3.0 之外（涉及 SHACL/导入/MCP 过滤全链路改造）？</li>
+    <li><b>⑥ legacy 无用户身份的存量调用：</b>A01 取消全局放行后，存量仅持 legacy token 的 AI 平台将立即 401——是否需要「限期升级 + 过渡期带用户身份的 legacy 调用」缓冲，还是直接切换？</li>
+  </ul>
+  <div class="note warn"><b>一句话定性：</b>本次需求的根因不是「审计漏记了用户 token」，而是「MCP 入口既没有用户身份，也没有按用户收敛权限」——AI 平台可以绕过平台自身的权限体系。V3.0 的价值在于把 MCP 从「无主体的机器接口」升级为「强制认证、权限按人收敛、机器+人双主体、出口可还原」的可审计数据服务——这是本体平台作为「大模型 Agent 语义底座」进入企业生产、承担合规责任的必要一步。</div>
+</section>
+
+<footer class="rpt">格物企业业务本体平台 · V3.0 需求列表 · 基于 v2.0.1 代码核实 · 2026-12-18 · 已确认（当日下午合并修订：主线 35 项 + 产品方向第二轨 3 项）</footer>
+</div>
+</body>
+</html>

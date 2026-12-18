@@ -19,6 +19,7 @@ import os
 import pathlib
 import re
 import secrets
+import threading
 import time
 import uuid
 from datetime import datetime, timezone
@@ -26,6 +27,8 @@ from typing import Any, Optional
 
 from config import get_settings
 from core.storage import JsonStore
+
+logger = logging.getLogger("auth")
 
 COOKIE_NAME = "op_session"
 TOKEN_TTL_SECONDS = 8 * 3600
@@ -155,6 +158,147 @@ def _ts() -> str:
 def _store(collection: str) -> JsonStore:
     """用户/审计/撤销名单是全局数据，放共享库而非某个项目目录。"""
     return JsonStore(collection, project_id="_shared")
+
+
+# --------------------------------------------------------------------------- #
+# 审计日志（auth_audit）—— 写失败降级 + 按大小轮转（10MB / 保留 7 天）
+#
+# 2026-12-17 修复（hotfix）：
+#   1) 审计是鉴权决策的事后旁路，写失败不应击穿主流程——此前 _store().insert()
+#      的 PermissionError 会一路穿出 auth_filter 变成 500（外网扫描器轰击触发）。
+#      现主写入包 try/except，失败记 warning + 落内存缓冲 degraded_audit，不阻断 401/403。
+#   2) auth_audit.json 此前只增不减（实测已 455KB 且持续增长），文件越大越易
+#      触发 os.replace 文件锁/权限冲突。现按大小轮转：单文件 ≥ 10MB 即改名归档
+#      auth_audit-<时间戳>.json，另起新文件；归档按 mtime 保留最近 7 天，更旧的删除，
+#      磁盘占用因此有界。
+#   3) list_audit 合并"当前文件 + 最近归档"读取，审计历史仍可检索。
+# --------------------------------------------------------------------------- #
+AUDIT_ROTATE_BYTES = 10 * 1024 * 1024   # 单文件达到 10MB 触发轮转
+AUDIT_RETENTION_DAYS = 7                # 归档保留最近 7 天（按 mtime）
+_audit_rotate_lock = threading.Lock()
+# 审计写失败时暂存的降级记录（进程内）；写恢复后由后续成功写入清空。
+degraded_audit: list[dict[str, Any]] = []
+
+
+def _audit_file() -> pathlib.Path:
+    return pathlib.Path(get_settings().data_dir) / "shared" / "auth_audit.json"
+
+
+def _audit_archives() -> list[pathlib.Path]:
+    """共享库目录下 auth_audit-*.json 归档（按 mtime 新→旧）。"""
+    d = _audit_file().parent
+    if not d.exists():
+        return []
+    out = [p for p in d.glob("auth_audit-*.json") if p.is_file()]
+    out.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return out
+
+
+def _rotate_audit_if_needed() -> None:
+    """按大小轮转 + 清理过期归档。在调用方持有的 JsonStore 锁内执行，避免与写并发。"""
+    global degraded_audit
+    cur = _audit_file()
+    try:
+        size = cur.stat().st_size if cur.exists() else 0
+    except OSError:
+        return
+    if size >= AUDIT_ROTATE_BYTES:
+        ts = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+        target = cur.with_name(f"auth_audit-{ts}.json")
+        k = 1
+        while target.exists():
+            target = cur.with_name(f"auth_audit-{ts}-{k}.json")
+            k += 1
+        try:
+            os.replace(cur, target)
+            logger.info("auth_audit 轮转：当前文件 %s 字节 → 归档 %s", size, target.name)
+        except OSError as exc:  # noqa: BLE001 轮转失败不阻断本次写入
+            logger.warning("auth_audit 轮转失败（%s）：将重试或继续写入当前文件", exc)
+    # 清理超出保留期的归档（保留最近 AUDIT_RETENTION_DAYS 天）
+    cutoff = time.time() - AUDIT_RETENTION_DAYS * 86400
+    for p in _audit_archives():
+        try:
+            if p.stat().st_mtime < cutoff:
+                p.unlink()
+                logger.info("auth_audit 清理过期归档：%s", p.name)
+        except OSError:
+            pass
+    # 轮转/写入正常 → 清空此前暂存的降级记录
+    if degraded_audit:
+        n = len(degraded_audit)
+        degraded_audit.clear()
+        logger.info("auth_audit 写入已恢复，此前 %s 条降级记录不再回补（仅告警提示）", n)
+
+
+def audit(event: str, actor: str = "-", target: str = "", detail: Any = None) -> None:
+    record = {
+        "id": uuid.uuid4().hex,
+        "ts": _ts(),
+        "event": event,
+        "actor": actor,
+        "target": target,
+        "detail": detail or {},
+    }
+    store = _store("auth_audit")
+    try:
+        with store._lock:
+            _rotate_audit_if_needed()
+            store.insert(record)
+    except Exception as exc:  # noqa: BLE001 审计是旁路：写失败降级，不阻断主流程
+        # 主流程仍返回本应给出的 401/403；此处只大声暴露"审计写失败"。
+        logger.warning("auth_audit 写入失败（event=%s）已降级，不阻断请求：%s", event, exc)
+        try:
+            degraded_audit.append(record)
+            if len(degraded_audit) > 1000:
+                degraded_audit.pop(0)
+        except Exception:  # noqa: BLE001 连缓冲都失败则只留日志
+            pass
+    # M2-D / V2-09：auth 域事件统一镜像到 append-only 审计日志（权限变更/登录/拒绝均入统一检索）
+    try:
+        import audit as audit_svc
+        d = detail if isinstance(detail, dict) else {}
+        audit_svc.record(
+            action=event,
+            actor=actor or "-",
+            target_type="auth",
+            target_id=str(target or "")[:120],
+            project_id=str(d.get("project_id") or ""),
+            tenant_id=str(d.get("tenant_id") or ""),
+            detail={"detail": detail} if not isinstance(detail, dict) else detail,
+        )
+    except Exception:  # noqa: BLE001 审计镜像失败不阻断主流程
+        pass
+
+
+def list_audit(event: str | None = None, actor: str | None = None,
+               limit: int = 200) -> list[dict[str, Any]]:
+    """读取审计：当前文件 + 全部归档，按「新→旧」组装后过滤并截断。
+
+    - 文件新→旧：当前文件最新，归档按 mtime 新→旧。
+    - 文件内记录按追加序（旧→新），故取 reversed 即新→旧。
+    - 归档总量受保留策略约束（最近 7 天、单文件 ≤10MB），全量组装有界。
+    - 带 event/actor 过滤时必须覆盖全部归档，否则最新归档单独超 limit 会漏匹配。
+    """
+    newest_first: list[dict[str, Any]] = []
+    # 当前文件（最新）
+    try:
+        newest_first.extend(reversed(_store("auth_audit").all()))
+    except Exception:  # noqa: BLE001
+        pass
+    # 归档（新→旧）
+    for arch in _audit_archives():
+        try:
+            with arch.open("r", encoding="utf-8") as f:
+                loaded = json.load(f)
+            if isinstance(loaded, list):
+                newest_first.extend(reversed(loaded))
+        except Exception:  # noqa: BLE001 单个归档损坏不影响其余
+            continue
+    if event:
+        newest_first = [r for r in newest_first if r.get("event") == event]
+    if actor:
+        newest_first = [r for r in newest_first if r.get("actor") == actor]
+    return newest_first[:limit]
 
 
 # --------------------------------------------------------------------------- #
@@ -321,42 +465,6 @@ def ensure_bootstrap() -> None:
         "created_at": _ts(),
         "updated_at": _ts(),
     })
-
-
-def audit(event: str, actor: str = "-", target: str = "", detail: Any = None) -> None:
-    _store("auth_audit").insert({
-        "id": uuid.uuid4().hex,
-        "ts": _ts(),
-        "event": event,
-        "actor": actor,
-        "target": target,
-        "detail": detail or {},
-    })
-    # M2-D / V2-09：auth 域事件统一镜像到 append-only 审计日志（权限变更/登录/拒绝均入统一检索）
-    try:
-        import audit as audit_svc
-        d = detail if isinstance(detail, dict) else {}
-        audit_svc.record(
-            action=event,
-            actor=actor or "-",
-            target_type="auth",
-            target_id=str(target or "")[:120],
-            project_id=str(d.get("project_id") or ""),
-            tenant_id=str(d.get("tenant_id") or ""),
-            detail={"detail": detail} if not isinstance(detail, dict) else detail,
-        )
-    except Exception:  # noqa: BLE001 审计镜像失败不阻断主流程
-        pass
-
-
-def list_audit(event: str | None = None, actor: str | None = None,
-               limit: int = 200) -> list[dict[str, Any]]:
-    rows = _store("auth_audit").all()
-    if event:
-        rows = [r for r in rows if r.get("event") == event]
-    if actor:
-        rows = [r for r in rows if r.get("actor") == actor]
-    return list(reversed(rows))[:limit]
 
 
 UNIFORM_LOGIN_ERROR = "账号或密码错误"

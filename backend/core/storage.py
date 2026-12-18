@@ -56,6 +56,10 @@ class JsonStore:
 
     def _read(self) -> list[dict[str, Any]]:
         with self._lock:
+            # 文件可能刚被外部轮转 os.replace 移走（如 auth_audit），或尚未落盘：
+            # 此时按空集合读，避免 FileNotFoundError 把旁路操作（审计）击穿成 500。
+            if not self._path.exists():
+                return []
             with open(self._path, "r", encoding="utf-8") as f:
                 return json.load(f)
 

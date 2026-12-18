@@ -2,7 +2,7 @@
 title: WIKI-SCHEMA
 type: schema
 created: 2026-10-13
-updated: 2026-10-13
+updated: 2026-12-18
 sources: []
 tags: [schema, 配置]
 ---
@@ -29,6 +29,7 @@ wiki-knowledge/
 | concept | 领域术语/方法（可跨源复用） | 双层建模、实例归化、MCP双向 |
 | comparison | 选型/对比 | 技术选型 |
 | synthesis | 综合概述 | 项目概览、范围与版本规划 |
+| dev-doc | 开发技术文档体系（枢纽/目录/实现/用例/计划/大纲/步骤，配套覆盖率核验脚本） | V3.0开发文档-* |
 
 ## 命名与交叉引用约定
 
