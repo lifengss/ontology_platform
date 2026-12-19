@@ -24,6 +24,7 @@ let state = {
   expandedTreeNodes: new Set(['__root__']),
   llmSettings: {}, healthDetails: null,
   graphRefit: null, // 当前图谱视图的"适应画布"回调（drawGraph/drawTree 绘制时挂载，(animate)=>…）
+  notifPage: 1, // V3.0 站内信列表页当前页（每页 30 条，2026-12-19）
 };
 
 const CLIENT_LOG_KEY = 'op_client_logs';
@@ -1294,6 +1295,7 @@ function switchTab(name) {
   clientLog('info', 'switch tab', { tab: name });
   if (name === 'home') loadHome();
   if (name === 'notifications') renderNotificationsPage();
+  if (name === 'usage') loadUsageDashboard(); // 内部联动 loadSlaReport（同口径）
   if (name === 'credentials') loadCredentials();
   if (name === 'mcp') { loadConnections(); }
   if (name === 'modeling') loadOntologies();
@@ -8309,7 +8311,7 @@ const _TAB_PERM_REQ = {
   modeling: ['write'], dictionary: ['write'], capability: ['write'], action: ['write'],
   mcp: ['write'], orchestration: ['write'],
   ingest: ['write', 'review'], approvals: ['write', 'review'],
-  users: ['admin'], audit: ['admin'],
+  users: ['admin'], audit: ['admin'], usage: ['admin'],
 };
 
 function applyPermissionMatrix(perms) {
@@ -8441,6 +8443,8 @@ async function loadAuthUsers() {
     $('authUserTableBody').innerHTML = rows.map(u => {
       const gs = u.grants || [];
       const gsum = gs.length ? `${gs.length} 条授权` : '配置授权';
+      const emailVal = u.email || '';
+      const emailMissing = !emailVal;
       return `<tr class="border-t border-slate-700/40">
         <td class="py-2">${esc(u.username)}</td>
         <td><select id="role_${u.id}" class="bg-[#0f1627] border border-slate-700/60 rounded px-1 py-1">
@@ -8448,13 +8452,29 @@ async function loadAuthUsers() {
         </select></td>
         <td><select id="dept_${u.id}" class="bg-[#0f1627] border border-slate-700/60 rounded px-1 py-1 w-28">
           <option value="">（未分配）</option>${deptOpts}</select></td>
+        <td class="${emailMissing ? 'text-amber-400' : 'text-slate-300'}">
+          <input id="email_${u.id}" type="email" value="${esc(emailVal)}"
+            placeholder="待补充（站内信/通知需要）"
+            class="bg-[#0f1627] border rounded px-1 py-1 w-48 ${emailMissing ? 'border-amber-500/50' : 'border-slate-700/60'}" />
+        </td>
         <td><button class="btn secondary text-xs" title="资源级授权（项目/本体，可多条）" onclick="editGrants('${u.id}')">${gsum} ›</button></td>
         <td><button class="btn secondary" onclick="saveAuthUser('${u.id}')">保存</button>
           <button class="btn secondary mr-1" onclick="toggleAuthUser('${u.id}', ${u.disabled ? 'true' : 'false'})">${u.disabled ? '恢复' : '禁用'}</button>
           <button class="btn secondary mr-1" onclick="deleteAuthUser('${u.id}')">删除</button>
         </td>
       </tr>`;
-    }).join('') || `<tr><td colspan="5" class="text-slate-500 py-3">暂无用户</td></tr>`;
+    }).join('') || `<tr><td colspan="6" class="text-slate-500 py-3">暂无用户</td></tr>`;
+    // 存量用户未登记邮箱 → 提醒管理员补录（站内信/通知依赖邮箱）
+    const noEmail = rows.filter(u => !u.email);
+    const bar = $('authUserNoEmailBar');
+    if (bar) {
+      if (noEmail.length) {
+        bar.textContent = `⚠ ${noEmail.length} 位用户未登记邮箱（${noEmail.map(u => u.username).join('、')}）——站内信/通知无法送达，请在「邮箱」列补录后点「保存」`;
+        bar.classList.remove('hidden');
+      } else {
+        bar.classList.add('hidden');
+      }
+    }
     // 回填部门下拉选中值
     rows.forEach(u => {
       const sel = $('dept_' + u.id);
@@ -8480,11 +8500,19 @@ function authDepartmentOptions() {
 async function saveAuthUser(id) {
   const role = $('role_' + id).value;
   const dept = $('dept_' + id) ? $('dept_' + id).value : '';
-  // 注意：只提交 role+department，不传 grants（后端 PUT 用 exclude_unset，
+  const emailEl = $('email_' + id);
+  const email = emailEl ? emailEl.value.trim() : '';
+  if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+    toast('邮箱格式不正确（如 name@company.com）', 'err'); emailEl.focus(); return;
+  }
+  // 注意：只提交 role+department+email（有值时），不传 grants（后端 PUT 用 exclude_unset，
   // 不传即不动授权）。资源级授权改由「授权」弹窗单独维护，避免这里覆盖其他授权。
+  // 空邮箱不传（schema 传值须合格式，空串会 422）——存量空邮箱由管理员在邮箱列补录。
+  const payload = { role, department: dept };
+  if (email) payload.email = email;
   try {
-    await api('/api/auth/users/' + id, { method: 'PUT', body: JSON.stringify({ role, department: dept }) });
-    toast('已保存（角色/部门即时生效，无需重新登录）', 'ok');
+    await api('/api/auth/users/' + id, { method: 'PUT', body: JSON.stringify(payload) });
+    toast('已保存（角色/部门/邮箱即时生效，无需重新登录）', 'ok');
     await loadAuthUsers();
     await loadAuthAudit();
   } catch (e) { toast('保存失败：' + e.message, 'err'); }
@@ -8594,14 +8622,17 @@ async function deleteAuthUser(id) {
 
 async function createAuthUser() {
   const username = $('newAuthUsername').value.trim();
+  const email = $('newAuthEmail') ? $('newAuthEmail').value.trim() : '';
   const password = $('newAuthPassword').value;
   const role = $('newAuthRole').value;
   const dept = $('newAuthDept') ? $('newAuthDept').value : '';
   if (!username) { toast('请填写账号', 'err'); return; }
+  if (!email) { toast('请填写邮箱（站内信/通知依赖邮箱，必填）', 'err'); return; }
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast('邮箱格式不正确（如 name@company.com）', 'err'); return; }
   if (password && password.length < 8) { toast('初始密码至少 8 位（留空则使用默认初始密码）', 'err'); return; }
   try {
-    await api('/api/auth/users', { method: 'POST', body: JSON.stringify({ username, password: password || undefined, role, department: dept }) });
-    $('newAuthUsername').value = ''; $('newAuthPassword').value = '';
+    await api('/api/auth/users', { method: 'POST', body: JSON.stringify({ username, email, password: password || undefined, role, department: dept }) });
+    $('newAuthUsername').value = ''; if ($('newAuthEmail')) $('newAuthEmail').value = ''; $('newAuthPassword').value = '';
     if ($('newAuthDept')) $('newAuthDept').value = '';
     toast(password ? '用户已创建' : '用户已创建（默认初始密码 123456a?，首次登录将强制改密）', 'ok', password ? undefined : 5000);
     await loadAuthUsers();
@@ -10112,27 +10143,20 @@ async function fuRollback(version) {
 // ==================== V3.0 B 批前端（FP-B01 铃铛 / FP-D01 乐观锁） ====================
 
 // ---- FP-B01：通知铃铛 + 未读角标（每 30s 轮询，B01 需求） ----
+// 2026-12-19：铃铛从侧栏移到顶栏用户名旁（index.html #notifBell，SVG 图标），
+// 点击弹出前 10 条站内信（未读加粗/已读变淡 + “更多”跳列表页）。
 async function refreshNotificationBadge() {
   try {
     const j = await api('/api/notifications/unread-count', { skipAuthRedirect: true });
     const n = (j.data && j.data.unread) || 0;
-    let bell = document.getElementById('notifBell');
-    if (!bell) {
-      bell = document.createElement('div');
-      bell.id = 'notifBell';
-      bell.className = 'tab';
-      bell.style.position = 'relative';
-      bell.innerHTML = '🔔 通知';
-      bell.onclick = showNotificationsPanel;
-      const nav = document.querySelector('nav');
-      if (nav) nav.insertBefore(bell, nav.firstChild);
-    }
+    const bell = document.getElementById('notifBell');
+    if (!bell) return;
     let badge = document.getElementById('notifBadge');
     if (n > 0) {
       if (!badge) {
         badge = document.createElement('span');
         badge.id = 'notifBadge';
-        badge.style.cssText = 'position:absolute;top:-4px;right:-4px;background:#ef4444;color:#fff;'
+        badge.style.cssText = 'position:absolute;top:-2px;right:-2px;background:#ef4444;color:#fff;'
           + 'border-radius:9999px;font-size:10px;min-width:16px;height:16px;line-height:16px;'
           + 'text-align:center;padding:0 3px;';
         bell.appendChild(badge);
@@ -10144,49 +10168,118 @@ async function refreshNotificationBadge() {
   } catch (e) { /* 通知角标失败静默（旁路） */ }
 }
 
+// 站内信类型映射（2026-12-19：列表「类型」列；severity 决定颜色）
+const NOTIF_TYPE_LABELS = {
+  changeset_pending: '变更待审',
+  cosign_request: '会签',
+  member_change: '成员变动',
+  token_expiring: '令牌提醒',
+  sla_breach: 'SLA 超时',
+  sensitive_alert: '敏感告警',
+  breaking_release: '版本通告',
+  smtp_test: '测试',
+};
+function _notifTypeLabel(it) {
+  return NOTIF_TYPE_LABELS[it.event_type] || (it.event_type || '通知');
+}
+function _notifTypeBadge(it) {
+  const s = it.severity || 'info';
+  const color = s === 'critical' ? 'bg-red-500/15 text-red-400 border-red-500/40'
+    : s === 'warning' ? 'bg-amber-500/15 text-amber-400 border-amber-500/40'
+      : s === 'info' ? 'bg-sky-500/15 text-sky-400 border-sky-500/40'
+        : 'bg-slate-500/15 text-slate-400 border-slate-500/40';
+  return '<span class="inline-block px-1.5 py-0.5 rounded border text-[11px] whitespace-nowrap ' + color + '">'
+    + esc(_notifTypeLabel(it)) + '</span>';
+}
+
+// 铃铛点击：弹出前 10 条站内信 + 「更多」超链接（跳站内信列表页）
+let _notifPopItems = [];
 async function showNotificationsPanel() {
+  const existing = document.getElementById('notifPopWrap');
+  if (existing) { closeNotifPanel(); return; }
+  let items = [];
   try {
-    const j = await api('/api/notifications?page=1&page_size=30');
-    const items = (j.data && j.data.items) || [];
-    let html = '<div class="fixed inset-0 bg-black/50 z-50" onclick="closeNotifPanel()"></div>'
-      + '<div class="fixed top-16 right-4 w-96 max-h-[70vh] overflow-auto bg-slate-900 border '
-      + 'border-slate-700 rounded-lg shadow-xl z-50 p-3">'
-      + '<div class="flex justify-between items-center mb-2"><b class="text-slate-200">站内通知</b>'
-      + '<button class="text-slate-400" onclick="closeNotifPanel()">✕</button></div>';
-    if (!items.length) html += '<div class="text-slate-500 text-sm p-2">暂无通知</div>';
-    for (const it of items) {
-      html += '<div class="border-b border-slate-800 py-2 ' + (it.read ? 'opacity-50' : '')
-        + '" data-nid="' + it.id + '">'
-        + '<div class="flex justify-between"><span class="text-slate-200 text-sm">'
-        + esc(it.title || it.event_type) + '</span>'
-        + (it.read ? '' : '<button class="text-xs text-sky-400" onclick="markNotifRead(this)">标记已读</button>')
-        + '</div>'
-        + '<div class="text-slate-400 text-xs mt-1">' + esc(it.body || '').slice(0, 120) + '</div>'
-        + '<div class="text-slate-600 text-[10px] mt-1">' + esc(it.event_type) + ' · '
-        + new Date((it.created_at || 0) * 1000).toLocaleString() + '</div></div>';
-    }
-    html += '</div>';
-    const layer = document.createElement('div');
-    layer.id = 'notifPanel';
-    layer.innerHTML = html;
-    document.body.appendChild(layer);
-  } catch (e) { toast('通知加载失败: ' + e.message, 'err'); }
+    const j = await api('/api/notifications?page=1&page_size=10');
+    items = (j.data && j.data.items) || [];
+  } catch (e) { toast('通知加载失败: ' + e.message, 'err'); return; }
+  _notifPopItems = items;
+  let html = '<div id="notifPop" class="fixed z-50 w-[420px] max-h-[60vh] overflow-auto bg-slate-900 border '
+    + 'border-slate-700 rounded-lg shadow-xl p-2" style="top:52px;right:16px;">'
+    + '<div class="flex justify-between items-center px-1 pb-2 border-b border-slate-800">'
+    + '<b class="text-slate-200 text-sm">站内信</b>'
+    + '<button class="text-slate-400 hover:text-slate-200" onclick="closeNotifPanel()">✕</button></div>';
+  if (!items.length) {
+    html += '<div class="text-slate-500 text-sm p-3">暂无站内信</div>';
+  } else {
+    items.forEach((it) => {
+      const unread = !it.read;
+      html += '<div data-nid="' + it.id + '" class="px-2 py-2 rounded hover:bg-slate-800/70 cursor-pointer '
+        + (unread ? 'font-bold' : 'opacity-50') + '" onclick="event.stopPropagation();openNotifDetail(\'' + it.id + '\')">'
+        + '<div class="flex items-center gap-2">'
+        + '<span class="text-slate-200 text-sm flex-1 truncate">' + esc(it.title || _notifTypeLabel(it)) + '</span>'
+        + _notifTypeBadge(it) + '</div>'
+        + '<div class="text-slate-400 text-xs mt-0.5 truncate">' + esc(it.body || '') + '</div>'
+        + '<div class="text-slate-500 text-[10px] mt-0.5">'
+        + new Date((it.created_at || 0) * 1000).toLocaleString()
+        + (it.sender ? ' · ' + esc(it.sender) : '') + '</div></div>';
+    });
+  }
+  html += '<div class="flex justify-center pt-1.5 pb-0.5 border-t border-slate-800">'
+    + '<a class="text-xs text-sky-400 hover:underline cursor-pointer" onclick="closeNotifPanel();switchTab(\'notifications\')">更多 ›</a></div></div>';
+  const layer = document.createElement('div');
+  layer.className = 'fixed inset-0 z-40';
+  layer.id = 'notifPopWrap';
+  layer.innerHTML = html;
+  layer.onclick = (e) => { if (e.target === layer) closeNotifPanel(); };
+  document.body.appendChild(layer);
 }
 
 function closeNotifPanel() {
-  const p = document.getElementById('notifPanel');
+  const p = document.getElementById('notifPopWrap');
   if (p) p.remove();
   refreshNotificationBadge();
 }
 
-async function markNotifRead(btn) {
-  const row = btn.closest('[data-nid]');
-  if (!row) return;
+// 点击站内信条目：查看完整内容（详情弹窗 + 标记已读）。
+// 条目来源：铃铛弹层（前 10 条）或列表页（每页 30 条），均先写入 _notifPopItems 缓存。
+function _cacheNotifItems(items) {
+  (items || []).forEach(it => {
+    const i = _notifPopItems.findIndex(x => x.id === it.id);
+    if (i >= 0) _notifPopItems[i] = it; else _notifPopItems.push(it);
+  });
+}
+async function openNotifDetail(id) {
+  let it = _notifPopItems.find(x => x.id === id) || null;
   try {
-    await api('/api/notifications/' + row.dataset.nid + '/read', { method: 'POST' });
-    row.style.opacity = '0.5';
-    btn.remove();
-  } catch (e) { toast('标记失败: ' + e.message, 'err'); }
+    if (!it) {
+      const j = await api('/api/notifications?page=1&page_size=30');
+      it = ((j.data && j.data.items) || []).find(x => x.id === id) || null;
+    }
+    if (!it) { toast('未找到该站内信', 'err'); return; }
+    const rows = [
+      ['标题', esc(it.title || _notifTypeLabel(it))],
+      ['类型', _notifTypeBadge(it)],
+      ['发件人', esc(it.sender || '系统')],
+      ['日期', new Date((it.created_at || 0) * 1000).toLocaleString()],
+      ['已读状态', it.read ? '已读' : '未读'],
+    ];
+    let html = '<div class="text-sm">'
+      + '<table class="w-full text-sm border-collapse mb-3">'
+      + rows.map(r => '<tr><td class="text-slate-500 text-xs py-1 pr-4 align-top whitespace-nowrap">' + r[0] + '</td>'
+        + '<td class="text-slate-200 py-1">' + r[1] + '</td></tr>').join('')
+      + '</table>'
+      + '<div class="text-xs text-slate-500 mb-1">内容</div>'
+      + '<div class="bg-slate-800/60 rounded p-3 text-slate-200 text-sm whitespace-pre-wrap leading-relaxed">'
+      + (it.body ? esc(it.body) : '<span class="text-slate-500">（无正文）</span>') + '</div></div>';
+    showModal('站内信详情', html);
+    if (!it.read) {
+      try {
+        await api('/api/notifications/' + id + '/read', { method: 'POST' });
+        refreshNotificationBadge();
+      } catch (e) { /* 标记已读失败不阻断查看 */ }
+    }
+    closeNotifPanel();
+  } catch (e) { toast('加载站内信失败: ' + e.message, 'err'); }
 }
 
 setInterval(refreshNotificationBadge, 30000);
@@ -10273,40 +10366,241 @@ async function _showStaleMergePanel(e, retryPayloadFn) {
 }
 
 
-// ---- V3.0 通知中心独立页（遗留③：铃铛弹层之外的完整列表页） ----
+// ---- V3.0 通知中心独立页（站内信列表：日期/标题/发件人/类型/内容单行，每页 30 条，
+//      点击行查看完整内容；2026-12-19 改版） ----
+const NOTIF_PAGE_SIZE = 30;
 async function renderNotificationsPage() {
   const listEl = document.getElementById('notificationsPageList');
+  const footerEl = document.getElementById('notificationsPageFooter');
   if (!listEl) return;
   const onlyUnread = document.getElementById('notifOnlyUnread')?.checked || false;
+  const page = Math.max(1, state.notifPage || 1);
+  listEl.innerHTML = '<tr><td colspan="5" class="py-3 text-slate-500">加载中…</td></tr>';
   try {
-    const j = await api('/api/notifications?page=1&page_size=100'
+    const j = await api('/api/notifications?page=' + page + '&page_size=' + NOTIF_PAGE_SIZE
       + (onlyUnread ? '&unread=true' : ''));
     const items = (j.data && j.data.items) || [];
     const total = (j.data && j.data.total) || 0;
+    _cacheNotifItems(items);
     if (!items.length) {
-      listEl.innerHTML = '<div class="text-slate-500 p-2">暂无' + (onlyUnread ? '未读' : '')
-        + '通知</div>';
+      listEl.innerHTML = '<tr><td colspan="5" class="py-3 text-slate-500">暂无'
+        + (onlyUnread ? '未读' : '') + '站内信</td></tr>';
     } else {
       listEl.innerHTML = items.map(it => {
-        const sev = it.severity === 'critical' ? 'border-l-red-500'
-          : it.severity === 'warning' ? 'border-l-amber-500' : 'border-l-slate-700';
-        return '<div class="border-l-4 ' + sev + ' border border-slate-800 rounded p-2 '
-          + (it.read ? 'opacity-50' : '') + '" data-nid="' + it.id + '">'
-          + '<div class="flex justify-between items-start gap-2">'
-          + '<div><div class="text-slate-200">' + esc(it.title || it.event_type) + '</div>'
-          + '<div class="text-slate-400 text-xs mt-1">' + esc(it.body || '').slice(0, 200) + '</div>'
-          + '<div class="text-slate-600 text-[10px] mt-1">' + esc(it.event_type)
-          + ' · ' + new Date((it.created_at || 0) * 1000).toLocaleString() + '</div></div>'
-          + (it.read
-            ? '<span class="text-[10px] text-slate-600 whitespace-nowrap">已读</span>'
-            : '<button class="text-xs text-sky-400 whitespace-nowrap" onclick="markNotifRead(this)">标记已读</button>')
-          + '</div></div>';
+        const d = new Date((it.created_at || 0) * 1000);
+        const bodyOne = (it.body || '').replace(/\s+/g, ' ').trim();
+        return '<tr data-nid="' + it.id + '" class="border-b border-slate-800 hover:bg-slate-800/50 cursor-pointer '
+          + (it.read ? 'opacity-50' : 'font-bold') + '" onclick="openNotifDetail(\'' + it.id + '\')">'
+          + '<td class="py-2 px-2 text-slate-400 text-xs whitespace-nowrap">' + d.toLocaleString() + '</td>'
+          + '<td class="py-2 px-2 text-slate-200">' + esc(it.title || _notifTypeLabel(it)) + '</td>'
+          + '<td class="py-2 px-2 text-slate-300 text-xs whitespace-nowrap">' + esc(it.sender || '系统') + '</td>'
+          + '<td class="py-2 px-2">' + _notifTypeBadge(it) + '</td>'
+          + '<td class="py-2 px-2 text-slate-400 text-xs whitespace-nowrap overflow-hidden text-ellipsis max-w-[320px]">'
+          + (bodyOne ? esc(bodyOne) : '<span class="text-slate-600">…</span>') + '</td>'
+          + '</tr>';
       }).join('');
     }
-    document.getElementById('notificationsPageFooter').textContent =
-      '共 ' + total + ' 条' + (onlyUnread ? '（仅未读）' : '');
+    // 分页控件
+    const pages = Math.max(1, Math.ceil(total / NOTIF_PAGE_SIZE));
+    state.notifPage = Math.min(page, pages);
+    const pg = state.notifPage;
+    footerEl.innerHTML =
+      '<span>共 ' + total + ' 条' + (onlyUnread ? '（仅未读）' : '') + ' · 第 ' + pg + ' / ' + pages + ' 页</span>'
+      + '<span class="flex items-center gap-1">'
+      + '<button class="px-2 py-0.5 border border-slate-700 rounded disabled:opacity-40" '
+      + 'onclick="state.notifPage=' + (pg - 1) + ';renderNotificationsPage()" ' + (pg <= 1 ? 'disabled' : '') + '>‹ 上一页</button>'
+      + '<button class="px-2 py-0.5 border border-slate-700 rounded disabled:opacity-40" '
+      + 'onclick="state.notifPage=' + (pg + 1) + ';renderNotificationsPage()" ' + (pg >= pages ? 'disabled' : '') + '>下一页 ›</button>'
+      + '</span>';
     refreshNotificationBadge();
   } catch (e) {
-    listEl.innerHTML = '<div class="text-red-400 p-2">加载失败: ' + esc(e.message) + '</div>';
+    listEl.innerHTML = '<tr><td colspan="5" class="py-3 text-red-400">加载失败: ' + esc(e.message) + '</td></tr>';
+  }
+}
+
+// ==================== V3.0 FP-E01/E03 用量看板（admin 专属，/api/usage） ====================
+// 平台级接口需精确控制 project_id（可选，缺省=全平台）——不走 api() 封装
+//（api() 无条件注入当前项目 id，会误把全平台看板过滤到当前项目），改用裸 fetch + cookie 会话。
+async function _usageFetch(path) {
+  const r = await fetch(API_BASE + path, { credentials: 'include' });
+  if (!r.ok) {
+    const j = await r.json().catch(() => ({}));
+    const err = new Error(j.error?.message || ('HTTP ' + r.status));
+    err.status = r.status;
+    err.code = j.error?.code || null;
+    if (r.status === 401) showLogin('登录状态已失效，请重新登录');
+    throw err;
+  }
+  return r;
+}
+function _usageProjectParam() {
+  const p = $('usageProject') ? $('usageProject').value : '';
+  const u = $('usageUser') ? $('usageUser').value : '';
+  let q = (p ? '&project_id=' + encodeURIComponent(p) : '')
+         + (u ? '&username=' + encodeURIComponent(u) : '');
+  return q;
+}
+function _usageFillProjectSelect() {
+  const sel = $('usageProject');
+  if (!sel) return;
+  const cur = sel.value;
+  sel.innerHTML = '<option value="">全部项目</option>'
+    + (homeProjects || []).map(p => `<option value="${esc(p.id)}">${esc(p.name || p.id)}</option>`).join('');
+  if (cur) sel.value = cur;
+}
+// 按用户筛选选项：来自当前用户列表（仅用户名，admin 视角治理用途，不外泄其他字段）
+async function _usageFillUserSelect() {
+  const sel = $('usageUser');
+  if (!sel) return;
+  const cur = sel.value;
+  try {
+    const j = await api('/api/auth/users?pageSize=200');
+    const names = (j.data.items || []).map(u => u.username).filter(Boolean).sort();
+    sel.innerHTML = '<option value="">全部用户</option>'
+      + names.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join('');
+    if (cur && names.includes(cur)) sel.value = cur;
+  } catch (e) { /* 拉取失败保留默认「全部用户」，不阻断看板 */ }
+}
+function _usagePct(x) { return x == null ? '—' : (Math.round(x * 10000) / 100) + '%'; }
+function _usageTopList(arr) {
+  arr = arr || [];
+  if (!arr.length) return '<div class="text-slate-500">—</div>';
+  const max = Math.max(1, arr[0][1]);
+  return arr.map(([name, n]) => {
+    const w = Math.round(n / max * 100);
+    return `<div class="flex items-center gap-2"><span class="w-28 truncate text-slate-300" title="${esc(name)}">${esc(name)}</span>`
+      + `<div class="flex-1 h-2 rounded bg-slate-700"><div class="h-2 rounded bg-sky-500/70" style="width:${w}%"></div></div>`
+      + `<span class="w-8 text-right text-slate-400">${esc(String(n))}</span></div>`;
+  }).join('');
+}
+function _usageMeta(d, win, genAt) {
+  const scope = [
+    d.project_id ? '项目 ' + esc(d.project_id) : '全平台',
+    d.username ? '用户 ' + esc(d.username) : '全部用户',
+  ].join(' · ');
+  return `<div class="col-span-12 text-[11px] text-slate-500">窗口 ${esc(win)} · 生成于 ${esc(genAt)} · ${scope}</div>`;
+}
+function _usageBacklogCard(pb) {
+  pb = pb || {};
+  return `<div class="col-span-6 md:col-span-3 card p-3"><div class="text-slate-400 text-[11px]">待审变更单</div><div class="text-2xl font-semibold mt-1">${esc(String(pb.changesets_pending || 0))}</div></div>`
+    + `<div class="col-span-6 md:col-span-3 card p-3"><div class="text-slate-400 text-[11px]">待审候选</div><div class="text-2xl font-semibold mt-1">${esc(String(pb.candidates_pending || 0))}</div></div>`;
+}
+function _renderUsageBody(d) {
+  const body = $('usageBody');
+  const total = d.total_calls || 0;
+  const win = d.window || '7d';
+  const genAt = d.generated_at ? new Date(d.generated_at * 1000).toLocaleString() : '—';
+  const pb = d.pending_backlog || {};
+  if (!total) {
+    body.innerHTML =
+      '<div class="col-span-12 py-6 text-center text-slate-500">该窗口内暂无 MCP 调用记录（数据源=FP-A08 MCP 专项审计 JSONL）。</div>'
+      + _usageBacklogCard(pb) + _usageMeta(d, win, genAt);
+    return;
+  }
+  const cards = [
+    ['活跃项目数', d.active_projects != null ? d.active_projects : 0],
+    ['总调用数', total],
+    ['待审变更单', pb.changesets_pending || 0],
+    ['待审候选', pb.candidates_pending || 0],
+  ].map(([k, v]) =>
+    `<div class="col-span-6 md:col-span-3 card p-3"><div class="text-slate-400 text-[11px]">${k}</div>`
+    + `<div class="text-2xl font-semibold mt-1">${esc(String(v))}</div></div>`).join('');
+  const tc = d.top_consumers || {};
+  const trend = d.health_trend || [];
+  const maxCalls = Math.max(1, ...trend.map(t => t.calls || 0));
+  const trendRows = trend.map(t => {
+    const w = Math.round((t.calls || 0) / maxCalls * 100);
+    return '<tr class="border-t border-slate-800">'
+      + `<td class="py-1 pr-3 text-slate-400 whitespace-nowrap">${esc(t.day)}</td>`
+      + `<td class="py-1 pr-3 w-32"><div class="h-2 rounded bg-sky-500/70" style="width:${w}%"></div></td>`
+      + `<td class="py-1 pr-3">${esc(String(t.calls || 0))}</td>`
+      + `<td class="py-1 text-emerald-400">${_usagePct(t.success_rate)}</td></tr>`;
+  }).join('') || '<tr><td class="py-2 text-slate-500">无趋势数据</td></tr>';
+  body.innerHTML = cards
+    + '<div class="col-span-12 md:col-span-6 card p-3">'
+      + '<div class="text-slate-400 text-[11px] mb-1">Top 消费方 · 按用户</div>'
+      + `<div class="space-y-1">${_usageTopList(tc.by_user)}</div></div>`
+    + '<div class="col-span-12 md:col-span-6 card p-3">'
+      + '<div class="text-slate-400 text-[11px] mb-1">Top 消费方 · 按服务账号</div>'
+      + `<div class="space-y-1">${_usageTopList(tc.by_account)}</div></div>`
+    + '<div class="col-span-12 card p-3">'
+      + '<div class="text-slate-400 text-[11px] mb-1">健康度趋势（按日）</div>'
+      + '<table class="w-full"><thead><tr class="text-slate-500"><th class="text-left py-1">日期</th><th class="text-left"></th><th class="text-left py-1">次数</th><th class="text-left py-1">成功率</th></tr></thead>'
+      + '<tbody>' + trendRows + '</tbody></table></div>'
+    + _usageMeta(d, win, genAt);
+}
+async function loadUsageDashboard() {
+  const body = $('usageBody');
+  const forb = $('usageForbidden');
+  if (!body) return;
+  _usageFillProjectSelect();
+  _usageFillUserSelect();
+  const win = $('usageWindow') ? $('usageWindow').value : '7d';
+  body.innerHTML = '<div class="col-span-12 py-4 text-slate-500">加载中…</div>';
+  try {
+    const r = await _usageFetch('/api/usage/dashboard?window=' + encodeURIComponent(win) + _usageProjectParam());
+    const j = await r.json();
+    if (forb) forb.classList.add('hidden');
+    _renderUsageBody(j.data || {});
+  } catch (e) {
+    if (e.status === 403) {
+      body.innerHTML = '';
+      if (forb) forb.classList.remove('hidden');
+    } else {
+      body.innerHTML = '<div class="col-span-12 py-4 text-red-400">加载失败: ' + esc(e.message) + '</div>';
+    }
+  }
+  // 看板筛选（项目/用户/窗口）变化时 SLA 卡同口径联动刷新（周起始仍独立）
+  loadSlaReport();
+}
+async function loadSlaReport() {
+  const body = $('slaBody');
+  if (!body) return;
+  const week = $('usageSlaWeek') ? $('usageSlaWeek').value : '';
+  const q = 'week=' + encodeURIComponent(week || '') + _usageProjectParam() + '&format=json';
+  body.innerHTML = '<div class="text-slate-500">加载中…</div>';
+  try {
+    const r = await _usageFetch('/api/usage/sla-report?' + q);
+    const j = await r.json();
+    _renderSlaBody(j.data || {});
+  } catch (e) {
+    body.innerHTML = '<div class="text-red-400">加载失败: ' + esc(e.message) + '</div>';
+  }
+}
+function _renderSlaBody(d) {
+  const body = $('slaBody');
+  const rows = (d.daily || []).map(r =>
+    `<tr class="border-t border-slate-800"><td class="py-1 pr-2 text-slate-400">${esc(r.day)}</td>`
+    + `<td class="py-1 pr-2">${esc(String(r.ok != null ? r.ok : 0))} / ${esc(String(r.total != null ? r.total : 0))}</td></tr>`).join('')
+    || '<tr><td class="py-2 text-slate-500">该周无调用记录</td></tr>';
+  body.innerHTML =
+    '<table class="w-full text-xs border-collapse mb-2">'
+    + '<tr><td class="text-slate-500 pr-3 py-1">周起始</td><td class="text-slate-200">' + esc(d.week_start || '—') + '</td></tr>'
+    + '<tr><td class="text-slate-500 pr-3 py-1">总调用</td><td class="text-slate-200">' + esc(String(d.total_calls != null ? d.total_calls : 0)) + '</td></tr>'
+    + '<tr><td class="text-slate-500 pr-3 py-1">可用率</td><td class="text-slate-200">' + _usagePct(d.availability) + '</td></tr>'
+    + '<tr><td class="text-slate-500 pr-3 py-1">P95 时延</td><td class="text-slate-200">' + (d.p95_latency_ms != null ? esc(String(Math.round(d.p95_latency_ms))) + ' ms' : '—') + '</td></tr>'
+    + '</table>'
+    + '<div class="text-slate-400 text-[11px] mb-1">按日（成功/总数）</div>'
+    + '<table class="w-full"><thead><tr class="text-slate-500"><th class="text-left py-1">日期</th><th class="text-left py-1">成功/总数</th></tr></thead><tbody>'
+    + rows + '</tbody></table>';
+}
+async function exportSlaReport(fmt) {
+  const week = $('usageSlaWeek') ? $('usageSlaWeek').value : '';
+  const q = 'week=' + encodeURIComponent(week || '') + _usageProjectParam() + '&format=' + fmt;
+  try {
+    const r = await fetch(API_BASE + '/api/usage/sla-report?' + q, { credentials: 'include' });
+    if (!r.ok) {
+      const j = await r.json().catch(() => ({}));
+      throw new Error(j.error?.message || ('HTTP ' + r.status));
+    }
+    const blob = await r.blob();
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'sla-report.' + (fmt === 'jsonl' ? 'jsonl' : 'csv');
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    toast('已导出 SLA 周报（' + (fmt === 'jsonl' ? 'JSONL' : 'CSV') + '）', 'ok');
+  } catch (e) {
+    toast('导出失败: ' + e.message, 'err');
   }
 }
