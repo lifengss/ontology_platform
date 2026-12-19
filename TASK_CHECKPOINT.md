@@ -2542,3 +2542,8 @@ es.derived 返回摘要（id/authoritative/note），完整记录经 GET /derive
 - **测试**：新增 `tests/test_v3_system_smtp.py` 11 项（非 admin 403×3、密码脱敏、持久化、host 校验 400、clear_password、测试发送落捕获桩、未配置 400、优先级捕获桩>文件>env×2）。
 - **回归**：全量 pytest 通过（仅 3 项 V2 遗留环境项：gap15 rdf_sync×2 + v2_02 content_access inv1，与本批无关）。
 
+## §117 推送 GitHub（2026-12-19）
+- `git push origin main` 成功：`d2e9129..7e4c2a6 main -> main`（fast-forward）。本地与 origin/main 完全同步。
+- 提交 `7e4c2a6 feat(v3.0): 四批35FP全部落地+遗留清零+教程V3.0+邮件通知与系统邮箱UI配置`：58 文件 +6637/-131（V3.0 四批全部新增代码/通知模块/系统邮箱 API+UI/教程 V3.0 章节与 2 张截图/checkpoint §108–§116/测试 11 项等）。
+- 推送前清理：`.pydeps/`（26MB 本地 pip 自装依赖）加入 .gitignore 不入库；敏感文件核验通过（仓库内无 SMTP 密码——仅公开联系方式邮箱地址）。
+- 凭据：用户当场提供的 PAT 以临时 URL 推送，未写入 remote/credential store/git config；提交身份沿用历史提交者（Vilay Lee (李峰)-浪潮信息 <lif_lc@inspur.com>，仅环境变量指定）。
