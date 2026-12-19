@@ -155,7 +155,7 @@ class TestV202M4bAlignment:
         for _u in _ustore.all():
             _ustore.delete(_u["id"])
         r = c.post("/api/auth/login", params={"mode": "bearer"},
-                   json={"username": "admin", "password": "m4b-admin-pw"})
+                   json={"username": "admin", "password": "m4b-admin-pw", "email": "u-b02@test.local"})
         assert r.status_code == 200, r.text
         _ctx["admin"] = r.json()["data"]["token"]
         _ctx["tok_admin"] = _ctx["admin"]
@@ -163,7 +163,7 @@ class TestV202M4bAlignment:
                             ("viewer", "viewer"), ("ghost", "modeler"),
                             ("modeler_x", "modeler")):
             r = c.post("/api/auth/users", headers=_hdr(_ctx["admin"]),
-                       json={"username": uname, "password": f"pw-{uname}", "role": role})
+                       json={"username": uname, "password": f"pw-{uname}", "role": role, "email": f"{uname}@test.local"})
             assert r.status_code == 201, r.text
             _ctx[f"u_{uname}"] = r.json()["data"]
             r = c.post("/api/auth/login", params={"mode": "bearer"},

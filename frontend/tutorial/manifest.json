@@ -1,30 +1,101 @@
 {
   "title": "本体平台使用教程",
-  "systemVersion": "2.0.0",
-  "version": "2.0",
+  "systemVersion": "3.0.0",
+  "version": "3.0",
   "minor": 0,
-  "updatedAt": "2026-11-18",
+  "updatedAt": "2026-12-19",
   "chapters": [
-    { "id": "quickstart", "title": "快速开始：10 分钟跑通主线", "part": "快速开始" },
-    { "id": "overview", "title": "平台总览与主线", "part": "平台功能" },
-    { "id": "modeling-form", "title": "建模：表单建模" },
-    { "id": "modeling-nl", "title": "建模：AI 生成" },
-    { "id": "modeling-doc", "title": "建模：文档逆向" },
-    { "id": "modeling-csv", "title": "建模：本体清单（CSV/Excel）" },
-    { "id": "constraints", "title": "建模：约束（SHACL）" },
-    { "id": "publish", "title": "校验与发布" },
-    { "id": "ingest", "title": "实例导入" },
-    { "id": "review", "title": "数据审核与实例浏览" },
-    { "id": "graph", "title": "图谱视图" },
-    { "id": "nlq", "title": "自然语言查询" },
-    { "id": "reasoning", "title": "推理视图" },
-    { "id": "actions", "title": "业务动作" },
-    { "id": "capability", "title": "能力层（派生公式能力）" },
-    { "id": "mcp", "title": "MCP 服务发布" },
-    { "id": "ai-client", "title": "在 AI 平台调用" },
-    { "id": "ops", "title": "登录鉴权、用户与设置" },
-    { "id": "api", "title": "API 文档" },
-    { "id": "case-cost", "title": "典型案例：服务产品成本核算（V2.0 全流程）", "part": "典型案例" },
-    { "id": "appendix", "title": "附录：速查与常见坑" }
+    {
+      "id": "quickstart",
+      "title": "快速开始：10 分钟跑通主线",
+      "part": "快速开始"
+    },
+    {
+      "id": "overview",
+      "title": "平台总览与主线",
+      "part": "平台功能"
+    },
+    {
+      "id": "modeling-form",
+      "title": "建模：表单建模"
+    },
+    {
+      "id": "modeling-nl",
+      "title": "建模：AI 生成"
+    },
+    {
+      "id": "modeling-doc",
+      "title": "建模：文档逆向"
+    },
+    {
+      "id": "modeling-csv",
+      "title": "建模：本体清单（CSV/Excel）"
+    },
+    {
+      "id": "constraints",
+      "title": "建模：约束（SHACL）"
+    },
+    {
+      "id": "publish",
+      "title": "校验与发布"
+    },
+    {
+      "id": "ingest",
+      "title": "实例导入"
+    },
+    {
+      "id": "review",
+      "title": "数据审核与实例浏览"
+    },
+    {
+      "id": "graph",
+      "title": "图谱视图"
+    },
+    {
+      "id": "nlq",
+      "title": "自然语言查询"
+    },
+    {
+      "id": "reasoning",
+      "title": "推理视图"
+    },
+    {
+      "id": "actions",
+      "title": "业务动作"
+    },
+    {
+      "id": "capability",
+      "title": "能力层（派生公式能力）"
+    },
+    {
+      "id": "mcp",
+      "title": "MCP 服务发布"
+    },
+    {
+      "id": "ai-client",
+      "title": "在 AI 平台调用"
+    },
+    {
+      "id": "ops",
+      "title": "登录鉴权、用户与设置"
+    },
+    {
+      "id": "v3",
+      "title": "V3.0 新能力：安全协同与治理",
+      "part": "平台功能"
+    },
+    {
+      "id": "api",
+      "title": "API 文档"
+    },
+    {
+      "id": "case-cost",
+      "title": "典型案例：服务产品成本核算（V2.0 全流程）",
+      "part": "典型案例"
+    },
+    {
+      "id": "appendix",
+      "title": "附录：速查与常见坑"
+    }
   ]
 }

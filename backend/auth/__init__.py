@@ -54,6 +54,8 @@ GRANT_LEVELS: dict[str, list[str]] = {
 LOCAL_ORIGIN_RE = re.compile(r"^https?://(localhost|127\.0\.0\.1)(:\d+)?$", re.I)
 
 # 无需登录即可访问的路径（页面静态资源由前端静态服务提供，此处也放行后端根路径探测）
+# V3.0 A 批（FP-A01）：/mcp/* 不再全局放行——MCP 流量由 McpStreamableMiddleware
+# 最外层拦截并走用户级 token 强制认证（红线①）；登录过滤器对 /mcp/* 兜底 401。
 PUBLIC_EXACT_PATHS = {
     "/", "/index.html", "/app.js", "/styles.css", "/favicon.ico",
     "/health", "/docs", "/redoc", "/openapi.json",
@@ -61,7 +63,7 @@ PUBLIC_EXACT_PATHS = {
     "/api/auth/login", "/api/auth/logout",
     "/api/auth/sso/config", "/api/auth/sso/start",
 }
-PUBLIC_PREFIXES = ("/mcp/", "/tutorial/", "/assets/", "/frontend/", "/api/resources")
+PUBLIC_PREFIXES = ("/tutorial/", "/assets/", "/frontend/", "/api/resources")
 
 # 登录与管理端点（/api/auth/* 除放行项外均要求 admin 或登录态）
 AUTH_ADMIN_PREFIXES = ("/api/auth/users", "/api/auth/roles", "/api/auth/audit", "/api/audit")
@@ -87,6 +89,10 @@ READ_ONLY_POST_RE = re.compile(
     r"|system/info"
     # 个人会话操作：修改本人密码（需有效登录态，但不要求 write 权限）
     r"|auth/change-password"
+    # V3.0 FP-B02：本人通知渠道偏好（reviewer/viewer 亦可配置自己的邮件开关）
+    r"|notifications/prefs"
+    # V3.0 后续：系统邮箱连通性测试（POST 为计算型，实际门禁在端点内 admin-only）
+    r"|system/smtp/test"
     # V2-15（M4-B）：开放查询接口（SPARQL/GraphQL 为只读计算型 POST）
     r"|query/sparql"
     r"|query/graphql"
@@ -419,6 +425,7 @@ def _public_user(user: dict[str, Any]) -> dict[str, Any]:
         "grants": user.get("grants", []),
         "tenant_id": user.get("tenant_id") or "default",
         "department": user.get("department") or "",
+        "email": user.get("email") or "",
         "disabled": bool(user.get("disabled", False)),
         "locked": bool(user.get("locked_until", 0) > _now()),
         "must_change_password": bool(user.get("must_change_password", False)),
@@ -527,8 +534,13 @@ def change_password(user: dict[str, Any], old_password: str,
 def create_user(username: str, password: str | None = None, role: str = "viewer",
                 grants: list[dict[str, Any]] | None = None,
                 tenant_id: str | None = None,
-                department: str | None = None) -> dict[str, Any]:
-    """创建用户。未指定密码时使用 DEFAULT_INITIAL_PASSWORD 并强制首次登录改密。"""
+                department: str | None = None,
+                email: str | None = None) -> dict[str, Any]:
+    """创建用户。未指定密码时使用 DEFAULT_INITIAL_PASSWORD 并强制首次登录改密。
+
+    V3.0 FP-B02：email 必填口径由 schema 层强制（UserCreate.email 缺失 → 422）；
+    服务层参数保留 None 兼容（bootstrap/测试内部创建），落库空串。
+    """
     if role not in ROLES:
         raise ValueError(f"未知角色: {role}")
     if find_user(username):
@@ -542,6 +554,7 @@ def create_user(username: str, password: str | None = None, role: str = "viewer"
         "grants": grants or [],
         "tenant_id": tenant_id or "default",
         "department": department or "",
+        "email": (email or "").strip(),
         "disabled": False,
         "failed_attempts": 0,
         "locked_until": 0,
@@ -557,7 +570,8 @@ def update_user(user_id: str, patch: dict[str, Any]) -> dict[str, Any] | None:
     if rec is None:
         return None
     allowed = {k: v for k, v in patch.items()
-               if k in ("role", "grants", "disabled", "password", "tenant_id", "department") and v is not None}
+               if k in ("role", "grants", "disabled", "password", "tenant_id",
+                        "department", "email") and v is not None}
     if "role" in allowed and allowed["role"] not in ROLES:
         raise ValueError(f"未知角色: {allowed['role']}")
     password = allowed.pop("password", None)
@@ -579,6 +593,11 @@ def delete_user(user_id: str) -> bool:
     V2 修复（P2-1）：级联清理该用户在各项目 members 名单（owner 字段不动——
     owner 须显式转移；被删用户若为 owner，项目按成员名单/部门/公司口径继续判定，
     由 admin 在成员面板处理）。清理失败不阻断删除（审计留痕）。
+
+    V3.0 FP-C02（VA35–VA37）级联三步（失败不阻断删除、逐项审计留痕）：
+    ① 吊销该用户全部用户级 MCP token（mcp_user_token.revoke_all_user_tokens）；
+    ② LLM 个人 secret 归档移出活跃目录（secrets/LLM_API_KEY_<user>.json → archived/）；
+    ③ owner 项目打 dangling_owner 标记 + 移交提醒（状态机细化见 impl-B FP-C04）。
     """
     rec = get_user(user_id)
     if rec is None:
@@ -597,6 +616,51 @@ def delete_user(user_id: str) -> bool:
         except Exception as e:  # noqa: BLE001
             logging.getLogger("auth").warning(
                 "delete_user cascade members cleanup failed for %s: %s", username, e)
+        # ---- V3.0 C02 ①：吊销用户级 MCP token（VA35：删除后 token 一律 401）----
+        try:
+            import mcp_user_token as ut_svc
+            n = ut_svc.revoke_all_user_tokens(user_id, actor="system", reason="user_deleted")
+            if n:
+                audit("mcp_user_token_cascade_revoked", "system", user_id,
+                      {"username": username, "revoked": n, "reason": "user_deleted"})
+        except Exception as e:  # noqa: BLE001
+            logging.getLogger("auth").warning(
+                "delete_user cascade token revoke failed for %s: %s", username, e)
+        # ---- V3.0 C02 ②：LLM secret 归档（VA36：移出活跃目录）----
+        try:
+            from config import get_settings
+            secrets_dir = pathlib.Path(get_settings().secrets_dir)
+            active = secrets_dir / f"LLM_API_KEY_{username}.json"
+            if active.exists():
+                archived_dir = secrets_dir / "archived"
+                archived_dir.mkdir(parents=True, exist_ok=True)
+                stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+                target = archived_dir / f"LLM_API_KEY_{username}-{stamp}.json"
+                os.replace(active, target)
+                audit("llm_secret_archived", "system", user_id,
+                      {"username": username, "archived_to": str(target.name),
+                       "reason": "user_deleted"})
+        except Exception as e:  # noqa: BLE001
+            logging.getLogger("auth").warning(
+                "delete_user cascade secret archive failed for %s: %s", username, e)
+        # ---- V3.0 C02 ③：owner 项目悬空标记（VA37，联动 FP-C04）----
+        try:
+            from core.project_store import ProjectStore
+            ps = ProjectStore()
+            for p in ps.list():
+                if (p.get("owner") or "") == username:
+                    ps.update(p["id"], {
+                        "dangling_owner": True,
+                        "dangling_owner_since": _ts(),
+                        "handover_required": True,
+                        "ownership_state": "dangling",  # V3.0 FP-C04 状态机
+                    })
+                    audit("project_owner_dangling", "system", p["id"],
+                          {"username": username, "reason": "user_deleted",
+                           "handover_required": True})
+        except Exception as e:  # noqa: BLE001
+            logging.getLogger("auth").warning(
+                "delete_user cascade dangling owner mark failed for %s: %s", username, e)
     return True
 
 
@@ -604,10 +668,37 @@ def list_users() -> list[dict[str, Any]]:
     return [_public_user(u) for u in _store("auth_users").all()]
 
 
+def _grant_expired(g: dict[str, Any]) -> bool:
+    """V3.0 FP-C03：grant 是否已过期（expires_at < now）。解析失败视为未过期（保守）。"""
+    raw = g.get("expires_at")
+    if not raw:
+        return False
+    try:
+        s = str(raw).strip().replace("Z", "+00:00")
+        from datetime import datetime
+        dt = datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.timestamp() <= time.time()
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def effective_actions(user: dict[str, Any], project_id: str,
                       ontology_id: str | None = None) -> list[str]:
-    """资源级授权：本体级 grant > 项目级 grant > 角色默认；显式 none 表示拒绝。"""
+    """资源级授权：本体级 grant > 项目级 grant > 角色默认；显式 none 表示拒绝。
+
+    V3.0 FP-C03：过期 grant 自动跳过（到期即失效，VB13），并一次性审计
+    grant_expired（幂等：每 grant 只记一次，标记记在用户记录 _expired_grants）。
+    """
     grants = user.get("grants") or []
+    live = []
+    for g in grants:
+        if _grant_expired(g):
+            _mark_grant_expired(user, g)
+            continue
+        live.append(g)
+    grants = live
     matched: dict[str, str] | None = None
     if ontology_id:
         matched = next(
@@ -624,6 +715,26 @@ def effective_actions(user: dict[str, Any], project_id: str,
     return list(ROLES.get(user.get("role", "viewer"), ROLES["viewer"])["actions"])
 
 
+def _mark_grant_expired(user: dict[str, Any], g: dict[str, Any]) -> None:
+    """过期 grant 一次性审计（幂等：用户记录 _expired_grants 集合）。"""
+    key = f"{g.get('scope')}:{g.get('target')}:{g.get('expires_at')}"
+    done = set(user.get("_expired_grants") or [])
+    if key in done:
+        return
+    done.add(key)
+    try:
+        _store("auth_users").update(user["id"], {"_expired_grants": sorted(done)})
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        audit("grant_expired", str(user.get("username") or "-"),
+              str(g.get("target") or ""),
+              {"scope": g.get("scope"), "level": g.get("level"),
+               "expires_at": g.get("expires_at")})
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def permission_matrix(user: dict[str, Any]) -> dict[str, Any]:
     """供前端渲染菜单/操作入口；资源级判定仍在每次请求时按 project_id/ontology_id 重算。"""
     role = user.get("role", "viewer")
@@ -635,7 +746,8 @@ def permission_matrix(user: dict[str, Any]) -> dict[str, Any]:
     # resources（资源下载）为公开分享物（Skill 包等），各角色均可见，下载接口本身不做角色门禁
     # query（查询）为只读 SPARQL 查询台（GAP-10 回归：曾漏进白名单→对所有角色隐藏）
     tabs_read = ["home", "graph", "query", "inference", "logs", "settings", "credentials",
-                 "tutorial", "quality", "alignment", "resources"]
+                 "tutorial", "quality", "alignment", "resources",
+                 "notifications"]  # V3.0 FP-B01：通知中心全角色可见（站内信）
     tabs = list(tabs_read)
     if "write" in actions:
         # orchestration（Action 编排，M3-F）与 action 同属写侧：建流/编辑/发布/运行

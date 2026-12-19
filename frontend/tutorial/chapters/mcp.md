@@ -12,8 +12,13 @@
 
 ## 2. 生成 token
 
+> **⚠️ V3.0 认证变更（2026-12）**：项目静态 token 已进入**迁移宽限期**（至 2027-01-25，到期一律 401）。
+> 新接入请改用**用户级 token**（`mcp_ut_`）+ 可选服务账号载体（`X-MCP-Service` 头），
+> 详见第 19 章「V3.0 新能力」§1——机器凭证单独调用现返回 401（红线①）。
+
 - MCP 页 →「生成 token」（项目静态 token，`POST /api/mcp/server/token?project_id=<pid>` → `data.token`）；
-- 可吊销（`/token/revoke`）；轮换后客户端要更新（见坑①）。
+- 可吊销（`/token/revoke`）；轮换后客户端要更新（见坑①）；
+- **V3.0 推荐**：改走 `POST /api/auth/mcp-token`（用户级，绑定登录用户，审计归因到人）。
 
 ## 3. 9 个工具（V2.0）
 
@@ -32,6 +37,8 @@
 > 全部为**只读/受控**工具：`capability_call` 默认 `dry_run` 只读试算；写回只可能发生在 `action_invoke` 且过门禁。
 
 ## 4. 端点与鉴权
+
+> V3.0：匿名调用 MCP → 401；鉴权链与红线见第 19 章 §1。
 
 - 端点 `GET/POST http://<host>:8000/mcp/{项目id}`，请求头带 `Authorization: Bearer <token>`；
 - 按项目鉴权：token 只对本项目生效。

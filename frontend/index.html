@@ -330,6 +330,7 @@
     <div class="tab" data-tab="quality" onclick="switchTab('quality')">数据健康度</div>
     <div class="tab" data-tab="alignment" onclick="switchTab('alignment')">跨本体对齐</div>
     <div class="tab" data-tab="mcp" onclick="switchTab('mcp')">MCP</div>
+    <div class="tab" data-tab="notifications" onclick="switchTab('notifications')">通知</div>
     <div class="tab" data-tab="logs" onclick="switchTab('logs')">日志</div>
     <div class="tab" data-tab="settings" onclick="switchTab('settings')">设置</div>
     <div class="tab" data-tab="credentials" onclick="switchTab('credentials')">凭据映射</div>
@@ -1631,6 +1632,23 @@
     </section>
 
     <!-- 日志页 -->
+    <section id="notifications" class="tab-content hidden flex flex-col gap-4">
+      <div class="card p-4">
+        <div class="flex items-center justify-between mb-3">
+          <h3 class="font-medium">通知中心（V3.0 站内信）</h3>
+          <div class="flex items-center gap-2">
+            <label class="text-xs text-slate-400 flex items-center gap-1">
+              <input type="checkbox" id="notifOnlyUnread" onchange="renderNotificationsPage()"> 只看未读
+            </label>
+            <button class="text-xs px-2 py-1 border border-slate-700 rounded" onclick="renderNotificationsPage()">刷新</button>
+          </div>
+        </div>
+        <div id="notificationsPageList" class="flex flex-col gap-2 text-sm">
+          <div class="text-slate-500">加载中…</div>
+        </div>
+        <div id="notificationsPageFooter" class="text-xs text-slate-500 mt-2"></div>
+      </div>
+    </section>
     <section id="logs" class="tab-content hidden flex flex-col gap-4">
       <div class="card p-4">
         <div class="flex items-center justify-between mb-3">
@@ -1661,9 +1679,31 @@
         <div class="flex flex-col gap-2 text-sm">
           <button class="subtab active" id="settingTabLLM" onclick="switchSettingTab('llm')">LLM</button>
           <button class="subtab" id="settingTabPROJECT" onclick="switchSettingTab('project')">项目</button>
+          <button class="subtab" id="settingTabMCPTOKEN" onclick="switchSettingTab('mcptoken')">MCP Token</button>
+          <button class="subtab" id="settingTabSMTP" onclick="switchSettingTab('smtp')" style="display:none">系统邮箱</button>
         </div>
       </div>
       <div class="col-span-12 lg:col-span-8 flex flex-col gap-4">
+        <div id="settingsMcpToken" class="card p-4 hidden">
+          <h3 class="font-medium mb-2">我的 MCP Token（V3.0 用户级）</h3>
+          <p class="text-xs text-slate-500 mb-3">MCP 调用须携带用户级 token（Authorization: Bearer）证明"人"的身份；
+            明文仅在签发时显示一次，服务端只存哈希。权限实时计算：角色/项目成员变更后旧 token 立即受限。</p>
+          <div class="flex gap-2 items-end mb-3">
+            <div><label class="text-xs">有效期（天，留空=30）</label>
+              <input id="mcpTokTtl" type="number" min="1" max="365" placeholder="30"
+                     class="w-28 text-xs py-1 px-2 border border-slate-700 rounded"></div>
+            <div class="flex-1"><label class="text-xs">备注（可选）</label>
+              <input id="mcpTokNote" maxlength="200" placeholder="如：AI 平台接入"
+                     class="w-full text-xs py-1 px-2 border border-slate-700 rounded"></div>
+            <button class="px-3 py-1.5 bg-sky-600 text-white rounded text-sm"
+                    onclick="issueMcpToken()">签发新 token</button>
+          </div>
+          <div id="mcpTokIssued" class="hidden mb-3 p-2 border border-amber-600 rounded text-xs">
+            <div class="text-amber-400 font-bold mb-1">⚠ 请立即复制（仅此一次显示）：</div>
+            <code id="mcpTokPlain" class="text-slate-200 break-all"></code>
+          </div>
+          <div id="mcpTokList" class="text-sm">加载中…</div>
+        </div>
         <div id="settingsLlm" class="card p-4">
           <h3 class="font-medium mb-3">LLM Endpoint 设置</h3>
           <div class="flex gap-2 mb-2" id="llmScopeBar">
@@ -1704,6 +1744,37 @@
             <div><label>文档逆向</label><textarea id="promptReverseEngineering" rows="2" class="w-full text-xs"></textarea></div>
             <div><label>知识图谱</label><textarea id="promptKgConstruction" rows="2" class="w-full text-xs"></textarea></div>
           </div>
+        </div>
+        <div id="settingsSmtp" class="card p-4 hidden">
+          <h3 class="font-medium mb-2">系统邮箱（SMTP）<span class="badge draft">仅管理员</span></h3>
+          <p class="text-xs text-slate-500 mb-3">平台级邮件通道，供通知/告警/发布通告真实投递。
+            配置优先级：系统设置 &gt; 部署环境变量。密码只写不回显（保存后仅显示"已配置"标记）。</p>
+          <div class="grid grid-cols-2 gap-3 mb-3">
+            <div><label>SMTP 主机</label>
+              <input id="smtpHost" class="w-full" placeholder="mail.example.com" /></div>
+            <div><label>端口</label>
+              <input id="smtpPort" type="number" min="1" max="65535" class="w-full" placeholder="587" /></div>
+            <div class="col-span-2"><label>账号</label>
+              <input id="smtpUser" class="w-full" placeholder="notify@example.com" /></div>
+            <div class="col-span-2"><label>发件人（From，留空=用账号）</label>
+              <input id="smtpFrom" class="w-full" placeholder="本体平台 &lt;notify@example.com&gt;" /></div>
+            <div class="col-span-2"><label>SMTP 密码 <span id="smtpPwStatus" class="badge draft">未配置</span></label>
+              <div class="flex gap-2">
+                <input id="smtpPassword" type="password" class="w-full" placeholder="保持不变表示不修改" />
+                <button class="btn secondary" onclick="clearSmtpPassword()" title="清除已存密码">清除</button>
+              </div>
+            </div>
+            <div class="col-span-2 flex items-center gap-2">
+              <input id="smtpTls" type="checkbox" />
+              <label for="smtpTls" class="text-sm">启用 STARTTLS（推荐）</label>
+            </div>
+          </div>
+          <div class="flex gap-2 mb-3">
+            <button class="btn" onclick="saveSmtpConfig()">保存配置</button>
+            <button class="btn secondary" onclick="testSmtpConfig()">发送测试邮件</button>
+          </div>
+          <div id="smtpStatus" class="text-xs text-slate-400"></div>
+          <pre id="smtpTestResult" class="hidden text-xs"></pre>
         </div>
       </div>
     </section>

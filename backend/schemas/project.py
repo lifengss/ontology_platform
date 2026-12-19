@@ -52,6 +52,8 @@ class ProjectUpdate(BaseModel):
     description: Optional[str] = None
     department: Optional[str] = None
     visibility: Optional[str] = None  # 变更可见性（仅 project_admin，审计 project_visibility_change）
+    # V3.0 FP-B03：项目默认审核人（待审列表「指派给你」提示性兜底，不排他）
+    default_reviewer: Optional[str] = None
 
     @model_validator(mode="after")
     def _check_visibility(self):

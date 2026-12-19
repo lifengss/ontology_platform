@@ -42,6 +42,7 @@ PID = ""
 ONT_A = ""
 ONT_B = ""
 LEGACY_TOKEN = ""
+UT = ""  # V3.0：用户级 token（主身份，FP-A02）
 SA = {}  # 测试间传递：token/acct_id/token_id
 
 
@@ -51,11 +52,25 @@ def _sa(path: str, method: str = "post", **kw):
 
 
 def _mcp_post(payload: dict, token: str, session_id: str | None = None) -> "TestClient":
+    """V3.0 载体模型：token 参数=服务账号载体（X-MCP-Service 头）；
+    Bearer 恒为用户级 token UT（FP-A01/A02：机器身份单独不放行，红线①）。
+    token 传 None 表示不携带载体（仅用户级 token）。"""
     headers = {
-        "Authorization": f"Bearer {token}",
+        "Authorization": f"Bearer {UT}",
         # SDK 响应类型由服务端 json_response 开关决定（默认 SSE），客户端须同时接受两者
         "Accept": "application/json, text/event-stream",
     }
+    if token:
+        headers["X-MCP-Service"] = token
+    if session_id:
+        headers["mcp-session-id"] = session_id
+    return c.post(f"/mcp/{PID}", json=payload, headers=headers)
+
+
+def _mcp_post_legacy(payload: dict, token: str, session_id: str | None = None) -> "TestClient":
+    """legacy 静态 token 通道（迁移窗口内行为不变）：Bearer 直接放 legacy token。"""
+    headers = {"Authorization": f"Bearer {token}",
+               "Accept": "application/json, text/event-stream"}
     if session_id:
         headers["mcp-session-id"] = session_id
     return c.post(f"/mcp/{PID}", json=payload, headers=headers)
@@ -86,7 +101,19 @@ def _init_session(token: str) -> str:
 
 
 def _setup() -> None:
-    global PID, ONT_A, ONT_B, LEGACY_TOKEN
+    global PID, ONT_A, ONT_B, LEGACY_TOKEN, UT
+    # V3.0：MCP 主身份=用户级 token——确定性 bootstrap admin 并签发（FP-A02）
+    import auth as auth_svc
+    import mcp_user_token as ut_svc
+    from core.storage import JsonStore as _JS
+    _ustore = _JS("auth_users", project_id="_shared")
+    for _u0 in _ustore.all():
+        _ustore.delete(_u0["id"])
+    auth_svc.ensure_bootstrap()
+    _users = auth_svc.list_users()
+    _u = next((u for u in _users if u.get("role") == "admin"), None)
+    assert _u is not None, "bootstrap 用户缺失"
+    UT, _ut_rec = ut_svc.issue_user_token(_u["id"], note="p1-v3-carrier-tests")
     r = c.post("/api/projects", json={"name": "P1 服务账号验证"})
     assert r.status_code in (200, 201), r.text
     PID = r.json()["data"]["id"].replace("_", "-")
@@ -149,12 +176,28 @@ class TestP1McpServiceAccounts:
     def test_03_auth_chain_and_legacy_audit(self) -> None:
         """鉴权链：服务账号/legacy 通，无效 token 401；legacy 命中打审计。"""
         before = len(auth_svc.list_audit(event="mcp_legacy_token_used"))
-        sid = _init_session(LEGACY_TOKEN)
-        assert _mcp_post({"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
-                         LEGACY_TOKEN, sid).status_code == 200
+        sid = None
+        r_init = _mcp_post_legacy({"jsonrpc": "2.0", "id": 0, "method": "initialize",
+                                   "params": {"protocolVersion": "2025-06-18",
+                                              "capabilities": {},
+                                              "clientInfo": {"name": "legacy-x", "version": "0"}}},
+                                  LEGACY_TOKEN)
+        assert r_init.status_code == 200, r_init.text
+        sid = r_init.headers.get("mcp-session-id")
+        _mcp_post_legacy({"jsonrpc": "2.0", "method": "notifications/initialized"}, LEGACY_TOKEN, sid)
+        assert _mcp_post_legacy({"jsonrpc": "2.0", "id": 1, "method": "tools/list"},
+                                LEGACY_TOKEN, sid).status_code == 200
         after = len(auth_svc.list_audit(event="mcp_legacy_token_used"))
         assert after > before, "legacy token 命中应逐次审计 mcp_legacy_token_used"
-        # 服务账号通
+        # V3.0 红线①：服务账号 token 单独（无用户绑定）→ 401（impl-A §7.1 行为变更）
+        r_sa_only = c.post(f"/mcp/{PID}", json={"jsonrpc": "2.0", "id": 0,
+                           "method": "initialize", "params": {
+                               "protocolVersion": "2025-06-18", "capabilities": {},
+                               "clientInfo": {"name": "bare-sa", "version": "0"}}},
+                           headers={"Authorization": f"Bearer {SA['read_token']}",
+                                    "Accept": "application/json, text/event-stream"})
+        assert r_sa_only.status_code == 401, r_sa_only.text
+        # 服务账号作为载体 + 用户级 token → 通
         sid2 = _init_session(SA["read_token"])
         assert sid2
         # 无效 token 401
@@ -232,10 +275,9 @@ class TestP1McpServiceAccounts:
     def test_08_legacy_token_window_expiry(self, monkeypatch) -> None:
         """旧静态 token：迁移窗口截止（env 可调）后一律 401。"""
         monkeypatch.setenv("ONTOLOGY_MCP_LEGACY_TOKEN_CUTOFF", "2026-01-01")
-        sid = None
-        r = _mcp_post({"jsonrpc": "2.0", "id": 0, "method": "initialize",
-                       "params": {"protocolVersion": "2025-06-18", "capabilities": {},
-                                  "clientInfo": {"name": "x", "version": "0"}}}, LEGACY_TOKEN)
+        r = _mcp_post_legacy({"jsonrpc": "2.0", "id": 0, "method": "initialize",
+                              "params": {"protocolVersion": "2025-06-18", "capabilities": {},
+                                         "clientInfo": {"name": "x", "version": "0"}}}, LEGACY_TOKEN)
         assert r.status_code == 401, r.text
         # 服务账号不受窗口影响
         assert _init_session(SA["read_token"])
@@ -264,9 +306,10 @@ class TestP1McpServiceAccounts:
 
         sent = asyncio.run(run_sse(SA["read_token"]))
         assert sent and sent[0]["type"] == "http.response.start"
-        assert sent[0]["status"] == 403, sent[0]
+        # V3.0 红线①：服务账号 token 单独（含 SSE 通道）一律 401（行为变更，impl-A §7.1）
+        assert sent[0]["status"] == 401, sent[0]
         body = b"".join(m.get("body", b"") for m in sent).decode()
-        assert "UNSUPPORTED_TRANSPORT" in body, body[:300]
+        assert "UNAUTHORIZED" in body or "UNAUTHENTICATED" in body, body[:300]
         # legacy 静态 token 仍解析为 legacy 身份（迁移窗口内 SSE 可用）
         assert server._token_identity(
             PID, {"authorization": f"Bearer {LEGACY_TOKEN}"}, b"") == ("legacy", None)

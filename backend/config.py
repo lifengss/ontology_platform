@@ -76,8 +76,9 @@ class Settings:
         self.action_breaker_failure_threshold: int = _env_int("ACTION_BREAKER_FAILURE_THRESHOLD", 3)
         self.action_breaker_cooldown_seconds: float = _env_float("ACTION_BREAKER_COOLDOWN_SECONDS", 30.0)
 
-        # 凭据加密（生产建议；Demo 默认关闭）
-        self.credential_encryption_enabled: bool = _env_bool("CREDENTIAL_ENCRYPTION_ENABLED", False)
+        # 凭据加密（V3.0 FP-C01：生产默认开启——H10；开发/测试经 env 显式关闭，
+        # conftest/开发档须设 CREDENTIAL_ENCRYPTION_ENABLED=false，impl-A §7.6）
+        self.credential_encryption_enabled: bool = _env_bool("CREDENTIAL_ENCRYPTION_ENABLED", True)
 
         # 默认 LLM 端点（建模/逆向用）
         self.llm_endpoint: str = os.getenv("LLM_ENDPOINT", "http://localhost:11434/v1")

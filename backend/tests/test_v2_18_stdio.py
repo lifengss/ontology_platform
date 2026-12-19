@@ -120,7 +120,10 @@ def test_02_toolset_matches_http():
     )
     # 平台注册全集 = TOOLS_CONTRACT ∪ 扩展工具（_register_tools 内其余 @m.tool() 注册）。
     # stdio 工具集应等于平台实际注册全集（与 http 端点同一 _register_tools）。
-    expected = set(TOOLS_CONTRACT.keys()) | {"lineage_get", "quality_health", "connection_health"}
+    # V3.0 G02：+reverse_lookup / knapsack_solve（_register_g02_tools，双传输同注册）；
+    # 编排反向暴露工具（orchestration__*）为条件注册（仅已发布编排存在时），不进全集
+    expected = set(TOOLS_CONTRACT.keys()) | {"lineage_get", "quality_health", "connection_health",
+                                             "reverse_lookup", "knapsack_solve"}
     assert stdio_names == expected, f"stdio 工具集异于平台注册全集: {stdio_names ^ expected}"
 
 

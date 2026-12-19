@@ -42,6 +42,9 @@ Thumbs.db
 # 本地自包含依赖（Jena/Neo4j/Postgres/JDK，约 2.3GB，见 scripts/start_mvp_local.ps1）
 deps/
 
+# 本地 pip 自装依赖目录（psycopg2 等，不随项目提交）
+.pydeps/
+
 # 临时调试产物
 *.err
 backend/startup.err

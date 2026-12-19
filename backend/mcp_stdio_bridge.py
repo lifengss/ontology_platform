@@ -50,15 +50,28 @@ TOK_PATH = os.path.join(BASE_DIR, "backend", "data", "projects", PROJECT_ID, "mc
 HOST, PORT = "127.0.0.1", 8000
 
 
-def _get_token() -> str:
-    env = os.environ.get("ONTOLOGY_MCP_TOKEN", "")
+def _get_token() -> tuple[str, str]:
+    """V3.0 A03（FP-A03/VA09）：返回 (kind, token)。
+
+    - ("user", ...)：用户级 MCP token（优先 env ONTOLOGY_MCP_USER_TOKEN，其次
+      ONTOLOGY_MCP_TOKEN 若以 mcp_ut_ 前缀开头）——经 Authorization: Bearer 头传输，
+      桥端身份与 HTTP 通道同构（审计 actor_user=该用户）；
+    - ("legacy", ...)：legacy 静态 token（env ONTOLOGY_MCP_TOKEN 或项目
+      mcp_tokens.json）——迁移窗口内经 ?token= 传输（现状不变，A06 cutoff 后 401）。
+    """
+    ut = os.environ.get("ONTOLOGY_MCP_USER_TOKEN", "").strip()
+    if ut:
+        return "user", ut
+    env = os.environ.get("ONTOLOGY_MCP_TOKEN", "").strip()
     if env:
-        return env
+        if env.startswith("mcp_ut_"):
+            return "user", env
+        return "legacy", env
     if not os.path.exists(TOK_PATH):
         raise RuntimeError("未找到平台 token 文件: %s" % TOK_PATH)
     d = json.load(open(TOK_PATH, encoding="utf-8"))
     rec = d[0] if isinstance(d, list) else d
-    return rec.get("token", "")
+    return "legacy", rec.get("token", "")
 
 
 class _PlatformClient:
@@ -69,17 +82,22 @@ class _PlatformClient:
         self.initialized = False
 
     def _post(self, body, first=False):
-        token = _get_token()
+        kind, token = _get_token()
         headers = {
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
         }
         if self.sid and not first:
             headers["mcp-session-id"] = self.sid
+        if kind == "user":
+            # V3.0：用户级 token 走 Authorization 头（身份可信链路，A03/VA09）
+            headers["Authorization"] = "Bearer %s" % token
+            path = "/mcp/%s" % PROJECT_ID
+        else:
+            path = "/mcp/%s?token=%s" % (PROJECT_ID, token)
         c = http.client.HTTPConnection(HOST, PORT, timeout=60)
         try:
-            c.request("POST", "/mcp/%s?token=%s" % (PROJECT_ID, token),
-                      body=json.dumps(body).encode(), headers=headers)
+            c.request("POST", path, body=json.dumps(body).encode(), headers=headers)
             r = c.getresponse()
             raw = r.read().decode("utf-8", "ignore")
             sid = r.getheader("mcp-session-id") or r.getheader("Mcp-Session-Id")

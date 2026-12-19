@@ -75,7 +75,7 @@ class TestV223McpToolConfig:
         r = c.get("/api/mcp/server/tools")
         assert r.status_code == 200, r.text
         tools = r.json()["data"]
-        assert len(tools) == len(TOOLS_CONTRACT) == 14, len(tools)
+        assert len(tools) == len(TOOLS_CONTRACT) == 16  # V3.0 G02: +reverse_lookup/knapsack_solve, len(tools)
         by_name = {t["name"]: t for t in tools}
         assert set(by_name) == set(TOOLS_CONTRACT.keys())
         for t in tools:

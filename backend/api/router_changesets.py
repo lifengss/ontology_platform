@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import copy
+import logging
 import threading
 import uuid
 from datetime import datetime, timezone
@@ -204,6 +205,18 @@ def submit_changeset(ontology_id: str, req: ChangesetCreate, request: Request,
     user = ensure_schema_write(request, project_id, rec)
     if rec.get("status") != "active":
         raise ApiError("VALIDATION_ERROR", "仅已发布（active）本体可提交变更", http_status=422)
+    # V3.0 FP-C04（VB16）：owner 悬空/待移交项目限制变更发布（读正常）
+    try:
+        from core.project_store import ProjectStore
+        _p = ProjectStore().get(project_id) or {}
+        if _p.get("ownership_state") in ("dangling", "pending_handover") or _p.get("dangling_owner"):
+            raise ApiError("PROJECT_OWNER_DANGLING",
+                           "项目 owner 悬空待移交，变更发布受限；请联系管理员完成 owner 移交",
+                           http_status=409)
+    except ApiError:
+        raise
+    except Exception:  # noqa: BLE001——状态读取失败不放大限制
+        pass
 
     base_model, base_version = _published_base(rec)
     model = req.model.model_dump()
@@ -259,7 +272,28 @@ def submit_changeset(ontology_id: str, req: ChangesetCreate, request: Request,
         "status": "pending",
         "submitted_by": actor,
         "submitted_at": _now(),
+        # V3.0 FP-B03：指派审批人（提示性不排他）
+        "requested_approver": (req.requested_approver or "").strip() or None,
     })
+    # V3.0 FP-B01/B03：待审事件站内信（收件人=指定审批人 ∪ 项目 default_reviewer ∪ owner）
+    try:
+        import notification as notif_svc
+        from core.project_store import ProjectStore
+        _p = ProjectStore().get(project_id) or {}
+        _recips = [x for x in {cs.get("requested_approver"), _p.get("default_reviewer"),
+                               _p.get("owner")} if x]
+        import auth as _auth_svc
+        _uname2id = {u.get("username"): u.get("id") for u in _auth_svc.list_users()}
+        notif_svc.publish_event({
+            "event_type": "changeset_pending",
+            "recipients": [_uname2id[x] for x in _recips if x in _uname2id],
+            "title": f"变更单待审：{rec.get('name', '')} → {cs['target_version']}",
+            "body": f"{actor} 提交了不兼容变更（{len(breaking)} 项），等待审批。",
+            "payload": {"changeset_id": cs["id"], "ontology_id": ontology_id,
+                        "requested_approver": cs.get("requested_approver")},
+        })
+    except Exception:  # noqa: BLE001——通知失败不阻断提交
+        logging.getLogger("router_changesets").exception("changeset_pending 通知失败")
     # supersedes：旧实例归档（TC-07-02 ④ 重新提交；在新单落地后才归档，避免失败残留）
     if req.supersedes:
         cs_store = _cs_store(project_id)
@@ -286,7 +320,8 @@ def submit_changeset(ontology_id: str, req: ChangesetCreate, request: Request,
                                   before={"version": base_version},
                                   after={"status": "pending", "target_version": cs["target_version"],
                                          "changes": diff["changes"]},
-                                  detail={"ontology_id": ontology_id, "breaking": len(breaking)})
+                                  detail={"ontology_id": ontology_id, "breaking": len(breaking),
+                                          "requested_approver": cs.get("requested_approver")})
     logger.info("changeset_submit id=%s ontology=%s target=%s breaking=%d",
                 cs["id"], ontology_id, cs["target_version"], len(breaking))
     return success({"status": "pending", "changeset_id": cs["id"], "diff": diff,
@@ -433,6 +468,13 @@ def _do_transition(request: Request, cs_id: str, project_id: str, act: str,
                                               detail={"ontology_id": cs["ontology_id"], "approver": approver})
                 logger.info("changeset_approve id=%s ontology=%s version=%s by=%s",
                             cs_id, cs["ontology_id"], cs["target_version"], approver)
+                # V3.0 FP-B05：major（不兼容）发布 → 自动通告全部消费方（VB11/VB12）
+                try:
+                    from notification.announce import announce_breaking_release
+                    announce_breaking_release(project_id, {**cs, "diff": cs.get("diff") or {}},
+                                                              rec, cs["target_version"])
+                except Exception:  # noqa: BLE001——通告失败不阻断发布
+                    logger.exception("breaking_release 通告失败 cs=%s", cs_id)
             else:
                 if not reason:
                     raise ApiError("VALIDATION_ERROR", "驳回必须填写理由（TC-07-02）", http_status=422)

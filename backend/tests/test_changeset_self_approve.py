@@ -82,7 +82,7 @@ def _setup_auth(admin_pw: str) -> str:
     os.environ["ONTOLOGY_PBKDF2_ITERATIONS"] = "10000"
     auth_svc.ensure_bootstrap()
     r = c.post("/api/auth/login", params={"mode": "bearer"},
-               json={"username": "admin", "password": admin_pw})
+               json={"username": "admin", "password": admin_pw, "email": "u-b02@test.local"})
     assert r.status_code == 200, r.text
     return r.json()["data"]["token"]
 
@@ -90,11 +90,11 @@ def _setup_auth(admin_pw: str) -> str:
 def _mk_user(admin: str, username: str, role: str, password: str) -> dict:
     """建用户＋登录；返回 {token, id}。"""
     r = c.post("/api/auth/users", headers=_hdr(admin),
-               json={"username": username, "password": password, "role": role})
+               json={"username": username, "password": password, "role": role, "email": "u-b02@test.local"})
     assert r.status_code == 201, r.text
     uid = r.json()["data"]["id"]
     r = c.post("/api/auth/login", params={"mode": "bearer"},
-               json={"username": username, "password": password})
+               json={"username": username, "password": password, "email": "u-b02@test.local"})
     assert r.status_code == 200, r.text
     return {"token": r.json()["data"]["token"], "id": uid}
 

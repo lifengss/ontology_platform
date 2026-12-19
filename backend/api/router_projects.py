@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import json as _json
 from typing import Any
 
 from fastapi import APIRouter, Query, Request
@@ -24,6 +25,17 @@ from tenant import (
 )
 
 router = APIRouter(prefix="/api/projects", tags=["projects"])
+
+
+def _now() -> str:
+    """V3.0：ISO 时间戳（UTC）。"""
+    from datetime import datetime, timezone
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _json_store(collection: str, project_id: str):
+    from core.storage import JsonStore
+    return JsonStore(collection, project_id=project_id)
 logger = get_logger("api.projects")
 _store = ProjectStore()
 
@@ -210,11 +222,127 @@ def transfer_project_owner(request: Request, project_id: str, payload: ProjectOw
     user = current_user(request) or {}
     old_owner = rec.get("owner") or rec.get("created_by")
     updated = _store.set_owner(project_id, payload.username, user.get("username", "-"))
+    # V3.0 FP-C04：移交完成 → 状态机回归 normal（清悬空标记，VB15/VB16 链路收口）
+    if rec.get("ownership_state") in ("dangling", "pending_handover"):
+        updated = _store.update(project_id, {
+            "ownership_state": "normal", "dangling_owner": False,
+            "handover_required": False, "ownership_updated_at": _now(),
+        }) or updated
     _audit("project_owner_transfer", user.get("username", "-"), project_id,
-           detail={"from": old_owner, "to": payload.username})
+           detail={"from": old_owner, "to": payload.username,
+                   "ownership_state": (updated or {}).get("ownership_state") or "normal"})
     logger.info("project_owner_transfer id=%s %s -> %s by=%s",
                 project_id, old_owner, payload.username, user.get("username"))
     return success(_annotate(updated or rec, user))
+
+
+@router.get("/{project_id}/todos")
+def project_todos(request: Request, project_id: str):
+    """V3.0 FP-B04：待办聚合（VB09：三类待办+滞留时长；VB10：SLA 超时标红+通知）。
+
+    - changesets_pending：待审变更单；
+    - cosign_pending：待会签（融合签字口径，status=pending 的 fusion 签字请求）；
+    - candidates_pending：待审实例候选（ingest_candidates status=pending）；
+    - handover_pending：owner 悬空待移交（FP-C04，admin 面板可见）。
+    每项含 age_hours 与 sla_breach（滞留 > SLA_HOURS，env ONTOLOGY_SLA_HOURS，默认 24）。
+    """
+    import os
+    import time as _t
+    from fastapi.responses import JSONResponse
+    from core.responses import fail
+    user = current_user(request) or {}
+    rec = _store.get(project_id)
+    if not rec:
+        return fail(ApiError("NOT_FOUND", "项目不存在", http_status=404))
+    try:
+        sla_hours = float(os.getenv("ONTOLOGY_SLA_HOURS", "24"))
+    except ValueError:
+        sla_hours = 24.0
+    now = _t.time()
+
+    def _age_hours(ts) -> float:
+        try:
+            from datetime import datetime
+            s = str(ts).replace("Z", "+00:00")
+            dt = datetime.fromisoformat(s)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=__import__("datetime").timezone.utc)
+            return max(0.0, (now - dt.timestamp()) / 3600.0)
+        except Exception:  # noqa: BLE001
+            return 0.0
+
+    def _item(id_, title, ts, extra=None):
+        age = _age_hours(ts)
+        d = {"id": id_, "title": title, "age_hours": round(age, 2),
+             "sla_breach": bool(sla_hours > 0 and age > sla_hours)}
+        if extra:
+            d.update(extra)
+        return d
+
+    changesets_pending, cosign_pending, candidates_pending = [], [], []
+    try:
+        for cs in _json_store("changesets", project_id).all():
+            if cs.get("status") == "pending":
+                changesets_pending.append(_item(
+                    cs.get("id"), f"变更单待审：{cs.get('ontology_name')} → {cs.get('target_version')}",
+                    cs.get("submitted_at"),
+                    {"requested_approver": cs.get("requested_approver"),
+                     "default_reviewer_hint": rec.get("default_reviewer")}))
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        for f in _json_store("fusion_requests", project_id).all():
+            if f.get("status") == "pending":
+                cosign_pending.append(_item(
+                    f.get("id"), f"待会签：{f.get('ontology_name') or f.get('fusion_id') or '融合签字'}",
+                    f.get("requested_at") or f.get("created_at")))
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        for c in _json_store("ingest_candidates", project_id).all():
+            if c.get("status") == "pending":
+                candidates_pending.append(_item(
+                    c.get("id"), f"候选待审：{c.get('object_type') or c.get('source') or '实例候选'}",
+                    c.get("created_at") or c.get("submitted_at")))
+    except Exception:  # noqa: BLE001
+        pass
+    handover = []
+    if rec.get("ownership_state") in ("dangling", "pending_handover") or rec.get("dangling_owner"):
+        handover.append(_item(project_id,
+                              f"项目 owner 悬空待移交（原 owner：{rec.get('owner') or '已删除'}）",
+                              rec.get("dangling_owner_since") or rec.get("created_at"),
+                              {"new_owner_required": True}))
+    breach_events = 0
+    for grp in (changesets_pending, cosign_pending, candidates_pending, handover):
+        for it in grp:
+            if it.get("sla_breach"):
+                breach_events += 1
+    if breach_events:
+        # VB10：SLA 超时触发通知（站内信；邮件按渠道规则 sla_breach 默认发）
+        try:
+            import notification as notif_svc
+            from core.project_store import ProjectStore
+            _p = ProjectStore().get(project_id) or {}
+            _uname2id = {u.get("username"): u.get("id") for u in __import__("auth").list_users()}
+            _recips = [_uname2id[x] for x in {_p.get("owner"), _p.get("default_reviewer")} if x in _uname2id]
+            if _recips:
+                notif_svc.publish_event({
+                    "event_type": "sla_breach",
+                    "recipients": _recips,
+                    "title": f"待办 SLA 超时：{rec.get('name')}（{breach_events} 项滞留 >{sla_hours:g}h）",
+                    "body": f"项目「{rec.get('name')}」有 {breach_events} 项待办超过 SLA（{sla_hours:g} 小时），请及时处理。",
+                    "payload": {"project_id": project_id, "breach_count": breach_events},
+                })
+        except Exception:  # noqa: BLE001——通知失败不阻断聚合
+            pass
+    return success({
+        "changesets_pending": changesets_pending,
+        "cosign_pending": cosign_pending,
+        "candidates_pending": candidates_pending,
+        "handover_pending": handover,
+        "sla_hours": sla_hours,
+        "sla_breach_total": breach_events,
+    })
 
 
 @router.delete("/{project_id}")

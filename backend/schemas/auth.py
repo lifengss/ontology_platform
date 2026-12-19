@@ -21,6 +21,14 @@ class GrantIn(BaseModel):
     scope: Literal["project", "ontology"]
     target: str = Field(min_length=1, max_length=128)
     level: Literal["read", "write", "review", "none"]
+    # V3.0 FP-C03：grant 有效期（到即失效；None=永久）
+    expires_at: Optional[str] = Field(default=None, description="ISO 时间；到期后 grant 自动失效")
+
+
+class McpTokenIssueReq(BaseModel):
+    """V3.0 FP-A02：用户级 MCP token 签发请求。ttl_seconds<=0 表示不过期（测试态）。"""
+    ttl_seconds: Optional[int] = Field(default=None, ge=0, le=365 * 86400)
+    note: str = Field(default="", max_length=200)
 
 
 class UserCreate(BaseModel):
@@ -31,6 +39,8 @@ class UserCreate(BaseModel):
     grants: list[GrantIn] = Field(default_factory=list)
     tenant_id: Optional[str] = None  # V2-06：租户绑定（缺省 default）
     department: Optional[str] = None  # 部门（独立于租户，仅展示/归属标签，缺省空串）
+    # V3.0 FP-B02：注册邮箱必填（VB03：缺失 422）
+    email: str = Field(min_length=3, max_length=254, description="注册邮箱（必填）")
 
 
 class UserPatch(BaseModel):
@@ -38,6 +48,8 @@ class UserPatch(BaseModel):
     role: Optional[Literal["admin", "modeler", "reviewer", "viewer"]] = None
     grants: Optional[list[GrantIn]] = None
     disabled: Optional[bool] = None
+    # V3.0 FP-B02：资料邮箱（可更新）
+    email: Optional[str] = Field(default=None, min_length=3, max_length=254)
     password: Optional[str] = Field(default=None, min_length=8, max_length=256)
     tenant_id: Optional[str] = None  # V2-06：调整用户租户归属
     department: Optional[str] = None  # 部门（独立于租户）

@@ -50,7 +50,7 @@ def _err(resp, want_code: str, want_status: int = 422) -> dict:
 
 def _login(username: str, password: str) -> str:
     r = c.post("/api/auth/login", params={"mode": "bearer"},
-               json={"username": username, "password": password})
+               json={"username": username, "password": password, "email": "u-b02@test.local"})
     return _ok(r)["token"]
 
 
@@ -87,7 +87,7 @@ def test_user_crud_and_department():
         rec = _ok(c.post("/api/auth/users", headers=hdr, json={
             "username": "um-dept1", "password": "um-pw-123456",
             "role": "modeler", "department": "研发部", "tenant_id": "t-alfa",
-        }))
+            "email": "u-b02@test.local"}))
         assert rec["department"] == "研发部"
         assert rec["tenant_id"] == "t-alfa"
 
@@ -131,8 +131,7 @@ def test_toggle_disabled_login():
     hdr = _b(admin)
     try:
         rec = _ok(c.post("/api/auth/users", headers=hdr, json={
-            "username": "um-toggle", "password": "um-pw-123456", "role": "viewer",
-        }))
+            "username": "um-toggle", "password": "um-pw-123456", "role": "viewer", "email": "u-b02@test.local"}))
         uid = rec["id"]
 
         # 初始可登录
@@ -141,7 +140,7 @@ def test_toggle_disabled_login():
         # 禁用
         _ok(c.put(f"/api/auth/users/{uid}", headers=hdr, json={"disabled": True}))
         r = c.post("/api/auth/login", params={"mode": "bearer"},
-                   json={"username": "um-toggle", "password": "um-pw-123456"})
+                   json={"username": "um-toggle", "password": "um-pw-123456", "email": "u-b02@test.local"})
         assert r.status_code == 401, r.text
 
         # 恢复
@@ -158,8 +157,7 @@ def test_import_users():
     try:
         # 先建一个用户用于制造重名失败
         _ok(c.post("/api/auth/users", headers=hdr, json={
-            "username": "um-exists", "password": "um-pw-123456", "role": "viewer",
-        }))
+            "username": "um-exists", "password": "um-pw-123456", "role": "viewer", "email": "u-b02@test.local"}))
 
         data = _mk_users_table([
             ["账号", "密码", "角色", "部门", "租户"],
@@ -198,8 +196,7 @@ def test_non_admin_forbidden():
     try:
         # 建一个普通用户
         rec = _ok(c.post("/api/auth/users", headers=hdr, json={
-            "username": "um-viewer1", "password": "um-pw-123456", "role": "viewer",
-        }))
+            "username": "um-viewer1", "password": "um-pw-123456", "role": "viewer", "email": "u-b02@test.local"}))
         tok = _login("um-viewer1", "um-pw-123456")
         uh = _b(tok)
 

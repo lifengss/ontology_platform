@@ -52,7 +52,7 @@ def _login(username: str, password: str) -> str:
 
 def _login_data(username: str, password: str) -> dict:
     r = c.post("/api/auth/login", params={"mode": "bearer"},
-               json={"username": username, "password": password})
+               json={"username": username, "password": password, "email": "u-b02@test.local"})
     return _ok(r)
 
 
@@ -82,7 +82,7 @@ def test_create_user_default_password():
     """TC-PP-01/02：不传密码 → 默认初始密码+强制改密；传密码 → 不强制。"""
     admin = _setup_auth("um-admin-pw")
     hdr = _b(admin)
-    r = c.post("/api/auth/users", headers=hdr, json={"username": "dflt", "role": "viewer"})
+    r = c.post("/api/auth/users", headers=hdr, json={"username": "dflt", "role": "viewer", "email": "dflt@test.local"})
     d = _ok(r)
     assert d["must_change_password"] is True
     # 默认初始密码可登录，且登录响应带强制改密标记
@@ -90,7 +90,7 @@ def test_create_user_default_password():
     assert data["user"]["must_change_password"] is True
 
     r = c.post("/api/auth/users", headers=hdr,
-               json={"username": "withpw", "password": "withpw-withpw", "role": "viewer"})
+               json={"username": "withpw", "password": "withpw-withpw", "role": "viewer", "email": "u-b02@test.local"})
     assert _ok(r)["must_change_password"] is False
     assert _login_data("withpw", "withpw-withpw")["user"]["must_change_password"] is False
 
@@ -99,7 +99,7 @@ def test_change_password_flow():
     """TC-PP-03/04/05：改密校验、成功清 flag、旧会话失效、新密码可登录。"""
     admin = _setup_auth("um-admin-pw")
     hdr = _b(admin)
-    c.post("/api/auth/users", headers=hdr, json={"username": "chpw", "role": "viewer"})
+    c.post("/api/auth/users", headers=hdr, json={"username": "chpw", "role": "viewer", "email": "chpw@test.local"})
     tok = _login("chpw", DEFAULT_PW)
 
     # 当前密码错误 → 400
@@ -135,19 +135,19 @@ def test_admin_reset_forces_change_and_invalidates_session():
     admin = _setup_auth("um-admin-pw")
     hdr = _b(admin)
     r = c.post("/api/auth/users", headers=hdr,
-               json={"username": "resetme", "password": "oldpw-oldpw", "role": "viewer"})
+               json={"username": "resetme", "password": "oldpw-oldpw", "role": "viewer", "email": "u-b02@test.local"})
     uid = _ok(r)["id"]
     # 重置前：旧密码可登录且会话有效
     stale_tok = _login("resetme", "oldpw-oldpw")
     assert c.get("/api/auth/me", headers=_b(stale_tok)).status_code == 200
 
     # 管理员重置密码
-    d = _ok(c.put(f"/api/auth/users/{uid}", headers=hdr, json={"password": "reset-pw-123"}))
+    d = _ok(c.put(f"/api/auth/users/{uid}", headers=hdr, json={"password": "reset-pw-123", "email": "u-b02@test.local"}))
     assert d["must_change_password"] is True
     # 重置前签发的旧会话立即失效，旧密码不可再登录
     assert c.get("/api/auth/me", headers=_b(stale_tok)).status_code == 401
     assert c.post("/api/auth/login", params={"mode": "bearer"},
-                  json={"username": "resetme", "password": "oldpw-oldpw"}).status_code == 401
+                  json={"username": "resetme", "password": "oldpw-oldpw", "email": "u-b02@test.local"}).status_code == 401
     # 新密码可登录，且被强制改密
     data = _login_data("resetme", "reset-pw-123")
     assert data["user"]["must_change_password"] is True

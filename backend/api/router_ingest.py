@@ -1552,12 +1552,39 @@ def patch_instance(
     strict_fields: bool = Query(default=False),
     defer_rdf_sync: bool = Query(default=False),
 ):
-    """HF-01：字段级局部更新，避免整体替换丢失 `_source` / `__capability__` 血缘。"""
+    """HF-01：字段级局部更新，避免整体替换丢失 `_source` / `__capability__` 血缘。
+
+    V3.0 FP-G01（VD01–VD03）：显式删键双语法（内部归一为单一删除路径）——
+    ① 哨兵对象 `{"patch": {"attr_x": {"__delete__": true}}}`；
+    ② 显式数组 `{"delete_attrs": ["attr_x", ...]}`。
+    同请求混用 → 422；键不存在 → 幂等（审计记 no-op）；
+    删键后 SHACL 复检失败 → 整体回滚（VD02）；null 语义不变（仍按值更新，SHACL 照旧拒绝非法 null）。
+    """
     patch = payload.get("patch")
     if patch is None:
         patch = payload.get("instance")
+    delete_attrs = payload.get("delete_attrs")
+    # V3.0 G01：delete_attrs 可独立成请求（纯删键，无 patch 项）
     if not isinstance(patch, dict) or not patch:
-        raise ApiError("VALIDATION_ERROR", "patch 必须是非空对象", http_status=422)
+        if isinstance(delete_attrs, list) and delete_attrs:
+            patch = {}
+        else:
+            raise ApiError("VALIDATION_ERROR", "patch 必须是非空对象", http_status=422)
+    if not isinstance(patch, dict):
+        raise ApiError("VALIDATION_ERROR", "patch 必须是对象", http_status=422)
+    sentinel_keys = [k for k, v in patch.items() if isinstance(v, dict) and v.get("__delete__")]
+    if delete_attrs is not None and sentinel_keys:
+        raise ApiError("VALIDATION_ERROR",
+                       "删键语法二选一：delete_attrs 数组或 __delete__ 哨兵对象，不可混用",
+                       http_status=422)
+    if delete_attrs is not None:
+        if not isinstance(delete_attrs, list) or not all(isinstance(x, str) for x in delete_attrs):
+            raise ApiError("VALIDATION_ERROR", "delete_attrs 必须是字符串数组", http_status=422)
+        del_keys = list(delete_attrs)
+        patch = {k: v for k, v in patch.items()}  # 无哨兵项
+    else:
+        del_keys = list(sentinel_keys)
+        patch = {k: v for k, v in patch.items() if k not in sentinel_keys}
     store = _instance_store_for(project_id)
     rec = store.get(instance_id)
     if not rec:
@@ -1566,7 +1593,29 @@ def patch_instance(
     before = copy.deepcopy(rec.get("instance") or {})
     merged = dict(before)
     merged.update(patch)
+    # G01：归一化删键（幂等——不存在的键记 no-op）
+    noop_keys = [k for k in del_keys if k not in merged]
+    for k in del_keys:
+        merged.pop(k, None)
+    if del_keys:
+        operator_pre = (getattr(request.state, "auth_user", None) or {}).get("username", "api")
+        try:
+            import audit as _audit_svc
+            _audit_svc.record_from_request(
+                request, "instance_attrs_deleted", project_id=project_id,
+                target_type="instance", target_id=instance_id,
+                before={k: before.get(k) for k in del_keys if k in before},
+                after={k: "<deleted>" for k in del_keys if k in before},
+                detail={"deleted": [k for k in del_keys if k in before],
+                        "noop": noop_keys, "operator": operator_pre})
+        except Exception:  # noqa: BLE001
+            pass
     warnings = _validate_for_update(store, project_id, rec, merged, strict_fields)
+    if any("SHACL" in str(w) or w.get("severity") == "error" for w in warnings if isinstance(w, dict)):
+        # VD02：复检失败整体回滚（merged 丢弃，返回错误）
+        raise ApiError("SHACL_RECHECK_FAILED",
+                       "删键后 SHACL 复检未通过，已整体回滚（实例保持原状）",
+                       http_status=422, details={"warnings": warnings})
 
     rec["instance"] = merged
     rec["updated_at"] = _now()

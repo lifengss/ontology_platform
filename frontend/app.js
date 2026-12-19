@@ -1293,6 +1293,7 @@ function switchTab(name) {
   $(name).classList.remove('hidden');
   clientLog('info', 'switch tab', { tab: name });
   if (name === 'home') loadHome();
+  if (name === 'notifications') renderNotificationsPage();
   if (name === 'credentials') loadCredentials();
   if (name === 'mcp') { loadConnections(); }
   if (name === 'modeling') loadOntologies();
@@ -1340,7 +1341,161 @@ function switchTab(name) {
 
 function switchSettingTab(name) {
   document.querySelectorAll('#settings .subtab').forEach(t => t.classList.toggle('active', t.id === 'settingTab' + name.toUpperCase()));
+  // V3.0：面板显隐（llm/project/mcptoken/smtp）
+  const panels = { llm: 'settingsLlm', project: 'settingsProject', mcptoken: 'settingsMcpToken', smtp: 'settingsSmtp' };
+  Object.entries(panels).forEach(([key, id]) => {
+    const el = document.getElementById(id);
+    if (el) el.classList.toggle('hidden', key !== name);
+  });
+  if (name === 'mcptoken') loadMcpTokens();
+  if (name === 'smtp') loadSmtpConfig();
 }
+
+// ---- V3.0：设置页「MCP Token」面板（用户级 token 签发/列表/吊销，教程 §1.1 对应 UI） ----
+async function loadMcpTokens() {
+  const el = document.getElementById('mcpTokList');
+  if (!el) return;
+  try {
+    const j = await api('/api/auth/mcp-tokens');
+    const items = (j.data && j.data.items) || [];
+    if (!items.length) {
+      el.innerHTML = '<div class="text-slate-500 text-xs">尚无 token——签发一个用于 MCP 接入。</div>';
+      return;
+    }
+    el.innerHTML = '<table class="w-full text-xs"><thead><tr class="text-slate-400 text-left">'
+      + '<th class="py-1">签发时间</th><th>有效期至</th><th>备注</th><th>状态</th><th></th></tr></thead><tbody>'
+      + items.map(it => {
+        const st = it.revoked ? '<span class="text-red-400">已吊销</span>'
+          : (it.expires_at && it.expires_at * 1000 < Date.now()
+            ? '<span class="text-amber-400">已过期</span>' : '<span class="text-emerald-400">有效</span>');
+        return '<tr class="border-t border-slate-800">'
+          + '<td class="py-1">' + new Date((it.issued_at || 0) * 1000).toLocaleString() + '</td>'
+          + '<td>' + (it.expires_at ? new Date(it.expires_at * 1000).toLocaleDateString() : '永久') + '</td>'
+          + '<td>' + esc(it.note || '-') + '</td>'
+          + '<td>' + st + '</td>'
+          + '<td>' + (it.revoked ? '' :
+            '<button class="text-red-400" onclick="revokeMcpToken(this)" data-tid="' + it.token_id + '">吊销</button>')
+          + '</td></tr>';
+      }).join('') + '</tbody></table>';
+  } catch (e) {
+    el.innerHTML = '<div class="text-red-400 text-xs">加载失败: ' + esc(e.message) + '</div>';
+  }
+}
+
+async function issueMcpToken() {
+  const ttlRaw = ($('mcpTokTtl') || {}).value;
+  const ttl = ttlRaw ? parseInt(ttlRaw, 10) * 86400 : null;
+  const note = ($('mcpTokNote') || {}).value || '';
+  try {
+    const j = await api('/api/auth/mcp-token', {
+      method: 'POST', body: JSON.stringify({ ttl_seconds: ttl, note }),
+    });
+    const d = j.data || {};
+    $('mcpTokIssued').classList.remove('hidden');
+    $('mcpTokPlain').textContent = d.token || '';
+    toast('已签发——请立即复制明文（仅此一次）', 'warn', 8000);
+    loadMcpTokens();
+  } catch (e) {
+    toast('签发失败: ' + _formatApiError(e), 'err', 6000);
+  }
+}
+
+async function revokeMcpToken(btn) {
+  if (!confirm('吊销后该 token 立即失效（所有 MCP 调用 401），确认？')) return;
+  try {
+    await api('/api/auth/mcp-token/' + btn.dataset.tid, { method: 'DELETE' });
+    toast('已吊销', 'ok');
+    loadMcpTokens();
+  } catch (e) {
+    toast('吊销失败: ' + esc(e.message), 'err');
+  }
+}
+
+// ---- V3.0 后续：系统邮箱（SMTP）面板——仅 admin（后端 403 兜底） ----
+async function loadSmtpConfig() {
+  const statusEl = $('smtpStatus');
+  const resEl = $('smtpTestResult');
+  if (resEl) resEl.classList.add('hidden');
+  if (!statusEl) return;
+  statusEl.textContent = '加载中…';
+  try {
+    const j = await api('/api/system/smtp', { projectId: null });
+    const d = j.data || {};
+    $('smtpHost').value = d.host || '';
+    $('smtpPort').value = d.port || '';
+    $('smtpUser').value = d.user || '';
+    $('smtpFrom').value = d.from || '';
+    $('smtpTls').checked = !!d.tls;
+    $('smtpPassword').value = '';
+    const pwBadge = $('smtpPwStatus');
+    if (pwBadge) {
+      pwBadge.textContent = d.password_configured ? '已配置' : '未配置';
+      pwBadge.className = 'badge ' + (d.password_configured ? 'success' : 'draft');
+    }
+    const src = { system: '系统设置', env: '环境变量', none: '未配置' }[d.source] || d.source;
+    statusEl.innerHTML = '当前来源：<b>' + esc(src) + '</b>'
+      + (d.configured ? ' · SMTP 已配置' : ' · SMTP 尚未配置');
+  } catch (e) {
+    statusEl.innerHTML = '<span class="text-red-400">加载失败: ' + esc(e.message) + '</span>';
+  }
+}
+
+async function saveSmtpConfig() {
+  const pw = ($('smtpPassword') || {}).value;
+  const body = {
+    host: ($('smtpHost') || {}).value.trim(),
+    port: parseInt(($('smtpPort') || {}).value, 10) || null,
+    user: ($('smtpUser') || {}).value.trim(),
+    from_addr: ($('smtpFrom') || {}).value.trim(),
+    tls: !!(($('smtpTls') || {}).checked),
+    clear_password: _smtpClearPw,
+  };
+  if (pw) body.password = pw;
+  try {
+    const j = await api('/api/system/smtp', {
+      method: 'PUT', body: JSON.stringify(body), projectId: null,
+    });
+    _smtpClearPw = false;
+    toast('系统邮箱配置已保存', 'ok');
+    await loadSmtpConfig();
+    // 保存后清掉本地密码输入，避免误留
+    if ($('smtpPassword')) $('smtpPassword').value = '';
+    void j;
+  } catch (e) {
+    toast('保存失败: ' + _formatApiError(e), 'err', 6000);
+  }
+}
+
+let _smtpClearPw = false;
+function clearSmtpPassword() {
+  if (!confirm('清除已保存的 SMTP 密码？清除后将无法登录该发信账号。')) return;
+  _smtpClearPw = true;
+  if ($('smtpPassword')) $('smtpPassword').value = '';
+  saveSmtpConfig();
+}
+
+async function testSmtpConfig() {
+  const resEl = $('smtpTestResult');
+  if (!resEl) return;
+  resEl.classList.remove('hidden');
+  resEl.textContent = '正在发送测试邮件（收件人=你的登录邮箱）…';
+  resEl.className = 'text-xs';
+  try {
+    const j = await api('/api/system/smtp/test', { method: 'POST', body: '{}', projectId: null });
+    const d = j.data || {};
+    if (d.sent) {
+      resEl.textContent = '✅ 测试邮件已发送至 ' + (d.to || '') + '，请查收（注意垃圾箱）。';
+      toast('测试邮件已发送', 'ok');
+    } else {
+      resEl.textContent = '❌ 发送失败：SMTP 未配置或连接/认证失败，请检查主机/端口/TLS/账号/密码。';
+      toast('测试邮件发送失败', 'err', 6000);
+    }
+  } catch (e) {
+    resEl.textContent = '❌ ' + esc(e.message);
+    toast('测试邮件失败: ' + _formatApiError(e), 'err', 6000);
+  }
+}
+
 
 function _fmtBytes(n) {
   n = Number(n) || 0;
@@ -1566,6 +1721,7 @@ async function qyRun(kind) {
 }
 
 function selectOntology(o) {
+  try { _recordEditBase(o); } catch (e) { /* 基线记录失败不阻断 */ }
   state.currentOntology = o;
   renderOntologyList();
   $('detailPanel').classList.remove('hidden');
@@ -2640,8 +2796,12 @@ async function saveOntology() {
   const isEdit = !!state.editingId;
   try {
     // 编辑既有本体走 PUT（原地更新，不再重复新建）；新建走 POST
+    // V3.0 FP-D01（VB17）：编辑态携带 If-Match 乐观锁头（基线=进入编辑时的 updated_at）
+    const _headers = isEdit && _editBaseUpdatedAt
+      ? { 'Content-Type': 'application/json', 'If-Match': _editBaseUpdatedAt } : undefined;
     const j = isEdit
-      ? await api('/api/ontologies/' + state.editingId, { method: 'PUT', body: JSON.stringify(payload) })
+      ? await api('/api/ontologies/' + state.editingId,
+          { method: 'PUT', body: JSON.stringify(payload), headers: _headers })
       : await api('/api/ontologies', { method: 'POST', body: JSON.stringify(payload) });
     toast((isEdit ? '本体已更新: ' : '本体已保存: ') + j.data.name, 'ok');
     // V2-03 / EP-03-01：主键变更时明确提示存量实例影响（不静默改写）
@@ -2655,6 +2815,12 @@ async function saveOntology() {
     const target = state.ontologies.find(x => x.id === j.data.id);
     if (target) selectOntology(target);
   } catch (e) {
+    // V3.0 FP-D01（VB18）：409 STALE_ONTOLOGY → 字段级 diff 合并面板
+    if (e.code === 'STALE_ONTOLOGY') {
+      toast('本体已被他人更新，请选择合并策略', 'warn', 5000);
+      await _showStaleMergePanel(e, () => payload);
+      return;
+    }
     toast('保存失败: ' + _formatApiError(e), 'err', 6000);
     // GAP-02 处理入口：已发布本体禁止直改 → 引导跳转「变更审批」
     if (e.code === 'PUBLISHED_IMMUTABLE'
@@ -8180,6 +8346,15 @@ function applyPermissionMatrix(perms) {
   const cuLabelEl = $('currentUserLabel');
   if (cuLabelEl) cuLabelEl.textContent = u ? `${u.username}（${perms.role_label || u.role}）` : '';
   applyProjectRoleGate(); // V2 P2-3：叠加项目内角色门控
+  applySmtpGate(actions); // V3.0 后续：系统邮箱子 tab 仅 admin 可见
+}
+
+// V3.0 后续：系统邮箱（SMTP）为平台级配置，仅 admin 可见「系统邮箱」子 tab。
+function applySmtpGate(actions) {
+  const btn = document.getElementById('settingTabSMTP');
+  if (!btn) return;
+  const isAdmin = (actions && actions.has('admin')) || (state.session?.user?.role === 'admin');
+  btn.style.display = isAdmin ? '' : 'none';
 }
 
 // V2 P2-3：项目内角色门控——对当前项目只有 viewer 角色时，写入类 tab 禁点（平台级权限之上叠加）。
@@ -9932,4 +10107,206 @@ async function fuRollback(version) {
     toast('已回滚：产生新版本 ' + (r.data || {}).version + '（内容= ' + version + '）', 'ok');
     await fuLoadVersions(FU.verOnt);
   } catch (e) { toast('回滚失败：' + e.message, 'err'); }
+}
+
+// ==================== V3.0 B 批前端（FP-B01 铃铛 / FP-D01 乐观锁） ====================
+
+// ---- FP-B01：通知铃铛 + 未读角标（每 30s 轮询，B01 需求） ----
+async function refreshNotificationBadge() {
+  try {
+    const j = await api('/api/notifications/unread-count', { skipAuthRedirect: true });
+    const n = (j.data && j.data.unread) || 0;
+    let bell = document.getElementById('notifBell');
+    if (!bell) {
+      bell = document.createElement('div');
+      bell.id = 'notifBell';
+      bell.className = 'tab';
+      bell.style.position = 'relative';
+      bell.innerHTML = '🔔 通知';
+      bell.onclick = showNotificationsPanel;
+      const nav = document.querySelector('nav');
+      if (nav) nav.insertBefore(bell, nav.firstChild);
+    }
+    let badge = document.getElementById('notifBadge');
+    if (n > 0) {
+      if (!badge) {
+        badge = document.createElement('span');
+        badge.id = 'notifBadge';
+        badge.style.cssText = 'position:absolute;top:-4px;right:-4px;background:#ef4444;color:#fff;'
+          + 'border-radius:9999px;font-size:10px;min-width:16px;height:16px;line-height:16px;'
+          + 'text-align:center;padding:0 3px;';
+        bell.appendChild(badge);
+      }
+      badge.textContent = n > 99 ? '99+' : String(n);
+    } else if (badge) {
+      badge.remove();
+    }
+  } catch (e) { /* 通知角标失败静默（旁路） */ }
+}
+
+async function showNotificationsPanel() {
+  try {
+    const j = await api('/api/notifications?page=1&page_size=30');
+    const items = (j.data && j.data.items) || [];
+    let html = '<div class="fixed inset-0 bg-black/50 z-50" onclick="closeNotifPanel()"></div>'
+      + '<div class="fixed top-16 right-4 w-96 max-h-[70vh] overflow-auto bg-slate-900 border '
+      + 'border-slate-700 rounded-lg shadow-xl z-50 p-3">'
+      + '<div class="flex justify-between items-center mb-2"><b class="text-slate-200">站内通知</b>'
+      + '<button class="text-slate-400" onclick="closeNotifPanel()">✕</button></div>';
+    if (!items.length) html += '<div class="text-slate-500 text-sm p-2">暂无通知</div>';
+    for (const it of items) {
+      html += '<div class="border-b border-slate-800 py-2 ' + (it.read ? 'opacity-50' : '')
+        + '" data-nid="' + it.id + '">'
+        + '<div class="flex justify-between"><span class="text-slate-200 text-sm">'
+        + esc(it.title || it.event_type) + '</span>'
+        + (it.read ? '' : '<button class="text-xs text-sky-400" onclick="markNotifRead(this)">标记已读</button>')
+        + '</div>'
+        + '<div class="text-slate-400 text-xs mt-1">' + esc(it.body || '').slice(0, 120) + '</div>'
+        + '<div class="text-slate-600 text-[10px] mt-1">' + esc(it.event_type) + ' · '
+        + new Date((it.created_at || 0) * 1000).toLocaleString() + '</div></div>';
+    }
+    html += '</div>';
+    const layer = document.createElement('div');
+    layer.id = 'notifPanel';
+    layer.innerHTML = html;
+    document.body.appendChild(layer);
+  } catch (e) { toast('通知加载失败: ' + e.message, 'err'); }
+}
+
+function closeNotifPanel() {
+  const p = document.getElementById('notifPanel');
+  if (p) p.remove();
+  refreshNotificationBadge();
+}
+
+async function markNotifRead(btn) {
+  const row = btn.closest('[data-nid]');
+  if (!row) return;
+  try {
+    await api('/api/notifications/' + row.dataset.nid + '/read', { method: 'POST' });
+    row.style.opacity = '0.5';
+    btn.remove();
+  } catch (e) { toast('标记失败: ' + e.message, 'err'); }
+}
+
+setInterval(refreshNotificationBadge, 30000);
+setTimeout(refreshNotificationBadge, 1500);
+
+// ---- FP-D01：前端乐观锁（If-Match + 409 字段级 diff 合并面板，VB17/VB18） ----
+// 编辑态基线：进入编辑时记录 updated_at（selectOntology/openEditor 时刷新）
+let _editBaseUpdatedAt = null;
+
+function _recordEditBase(o) {
+  _editBaseUpdatedAt = (o && o.updated_at) || null;
+}
+
+// 409 STALE_ONTOLOGY → 字段级 diff 合并面板（VB18）：
+// 展示 名称/描述/对象数/约束 四类字段的「我的 vs 远端」差异，三选一：
+//   ①加载远端（放弃我的修改）②以远端为基合并我的对象列表（重试 PUT）③取消
+async function _showStaleMergePanel(e, retryPayloadFn) {
+  const remote = (e.details && e.details.remote_model) || {};
+  const mine = retryPayloadFn ? retryPayloadFn() : null;
+  const rows = [];
+  const cmp = (label, a, b) => {
+    const sa = JSON.stringify(a), sb = JSON.stringify(b);
+    if (sa !== sb) rows.push({ label, mine: a, remote: b, changed: true });
+  };
+  if (mine) {
+    cmp('名称', mine.name, remote.name);
+    cmp('描述', mine.description, remote.description);
+    cmp('对象', (mine.objects || []).map(o => o.id), (remote.objects || []).map(o => o.id));
+    cmp('对象数', (mine.objects || []).length, (remote.objects || []).length);
+  }
+  let html = '<div class="fixed inset-0 bg-black/50 z-50"></div>'
+    + '<div class="fixed top-20 left-1/2 -translate-x-1/2 w-[560px] max-h-[70vh] overflow-auto '
+    + 'bg-slate-900 border border-amber-600 rounded-lg shadow-xl z-50 p-4">'
+    + '<b class="text-amber-400">⚠ 本体已被他人更新（409 乐观锁冲突）</b>'
+    + '<div class="text-slate-400 text-xs mt-1 mb-2">以下字段存在差异，请选择合并策略：</div>';
+  if (!rows.length) {
+    html += '<div class="text-slate-500 text-sm">（无法自动比对字段，建议加载最新版本）</div>';
+  }
+  for (const r of rows) {
+    html += '<div class="border border-slate-700 rounded p-2 mb-2 text-xs">'
+      + '<div class="text-slate-300 font-bold">' + esc(r.label) + '</div>'
+      + '<div class="text-red-400 mt-1">我的：' + esc(JSON.stringify(r.mine)).slice(0, 160) + '</div>'
+      + '<div class="text-emerald-400 mt-1">远端：' + esc(JSON.stringify(r.remote)).slice(0, 160) + '</div>'
+      + '</div>';
+  }
+  html += '<div class="flex gap-2 mt-3">'
+    + '<button id="staleLoadRemote" class="px-3 py-1.5 bg-sky-600 text-white rounded text-sm">加载远端（放弃我的修改）</button>'
+    + (mine ? '<button id="staleMergeMine" class="px-3 py-1.5 bg-amber-600 text-white rounded text-sm">以远端为基保留我的对象（重试）</button>' : '')
+    + '<button id="staleCancel" class="px-3 py-1.5 bg-slate-700 text-slate-200 rounded text-sm">取消</button>'
+    + '</div></div>';
+  const layer = document.createElement('div');
+  layer.id = 'stalePanel';
+  layer.innerHTML = html;
+  document.body.appendChild(layer);
+  const close = () => { const el = document.getElementById('stalePanel'); if (el) el.remove(); };
+  document.getElementById('staleCancel').onclick = close;
+  document.getElementById('staleLoadRemote').onclick = async () => {
+    close();
+    await loadOntologies();
+    const t = state.ontologies.find(x => x.id === state.editingId);
+    if (t) { selectOntology(t); _recordEditBase(t); }
+    toast('已加载远端最新版本', 'ok');
+  };
+  const mergeBtn = document.getElementById('staleMergeMine');
+  if (mergeBtn) mergeBtn.onclick = async () => {
+    close();
+    try {
+      // 以远端为基：重新 GET 最新 updated_at，合并「我的对象列表」后重试
+      const j = await api('/api/ontologies/' + state.editingId);
+      const remoteRec = j.data || {};
+      const payload = retryPayloadFn ? retryPayloadFn() : null;
+      if (payload) payload.updated_at = remoteRec.updated_at;
+      const headers = { 'Content-Type': 'application/json', 'If-Match': remoteRec.updated_at || '' };
+      const j2 = await api('/api/ontologies/' + state.editingId,
+        { method: 'PUT', body: JSON.stringify(payload), headers });
+      toast('合并成功: ' + (j2.data && j2.data.name), 'ok');
+      state.editingId = null;
+      closeEditor();
+      await loadOntologies();
+    } catch (e2) {
+      toast('合并重试失败: ' + _formatApiError(e2), 'err', 6000);
+    }
+  };
+}
+
+
+// ---- V3.0 通知中心独立页（遗留③：铃铛弹层之外的完整列表页） ----
+async function renderNotificationsPage() {
+  const listEl = document.getElementById('notificationsPageList');
+  if (!listEl) return;
+  const onlyUnread = document.getElementById('notifOnlyUnread')?.checked || false;
+  try {
+    const j = await api('/api/notifications?page=1&page_size=100'
+      + (onlyUnread ? '&unread=true' : ''));
+    const items = (j.data && j.data.items) || [];
+    const total = (j.data && j.data.total) || 0;
+    if (!items.length) {
+      listEl.innerHTML = '<div class="text-slate-500 p-2">暂无' + (onlyUnread ? '未读' : '')
+        + '通知</div>';
+    } else {
+      listEl.innerHTML = items.map(it => {
+        const sev = it.severity === 'critical' ? 'border-l-red-500'
+          : it.severity === 'warning' ? 'border-l-amber-500' : 'border-l-slate-700';
+        return '<div class="border-l-4 ' + sev + ' border border-slate-800 rounded p-2 '
+          + (it.read ? 'opacity-50' : '') + '" data-nid="' + it.id + '">'
+          + '<div class="flex justify-between items-start gap-2">'
+          + '<div><div class="text-slate-200">' + esc(it.title || it.event_type) + '</div>'
+          + '<div class="text-slate-400 text-xs mt-1">' + esc(it.body || '').slice(0, 200) + '</div>'
+          + '<div class="text-slate-600 text-[10px] mt-1">' + esc(it.event_type)
+          + ' · ' + new Date((it.created_at || 0) * 1000).toLocaleString() + '</div></div>'
+          + (it.read
+            ? '<span class="text-[10px] text-slate-600 whitespace-nowrap">已读</span>'
+            : '<button class="text-xs text-sky-400 whitespace-nowrap" onclick="markNotifRead(this)">标记已读</button>')
+          + '</div></div>';
+      }).join('');
+    }
+    document.getElementById('notificationsPageFooter').textContent =
+      '共 ' + total + ' 条' + (onlyUnread ? '（仅未读）' : '');
+    refreshNotificationBadge();
+  } catch (e) {
+    listEl.innerHTML = '<div class="text-red-400 p-2">加载失败: ' + esc(e.message) + '</div>';
+  }
 }

@@ -17,12 +17,22 @@ class AttributeConstraint(BaseModel):
     enum: Optional[list[str | int | float]] = None  # 枚举白名单（值约束），生成 sh:in；项应与 data_type 匹配（integer/float 允许数值）
 
 
+class EditPolicy(BaseModel):
+    """V3.0 FP-F01：对象级编辑权限（默认 all=现状行为，存量零迁移；字段级=开放项⑤不在范围）。"""
+    mode: str = "all"  # all | restricted
+    editors: list[str] = Field(default_factory=list)  # restricted 时允许编辑的 username
+
+
 class ObjectAttribute(BaseModel):
     id: str
     name: str
     data_type: str = DataType.STRING
     required: bool = False
     constraints: AttributeConstraint = Field(default_factory=AttributeConstraint)
+    # V3.0 FP-A07：敏感标记（权限/审计链路消费；SHACL 不消费该标记）
+    sensitive: bool = False
+    # V3.0 FP-F02：MCP 出口脱敏规则（masked=掩码 / hidden=整键隐藏；None=不脱敏）
+    mask_rule: Optional[str] = Field(default=None, description="masked | hidden | None")
 
 
 class ObjectRelation(BaseModel):
@@ -44,6 +54,8 @@ class OntologyObject(BaseModel):
     parent: Optional[str] = None
     attributes: list[ObjectAttribute] = Field(default_factory=list)
     relations: list[ObjectRelation] = Field(default_factory=list)
+    # V3.0 FP-F01：对象级编辑权限（默认 all=现状；restricted=仅 editors 名单可写该对象实例/schema）
+    edit_policy: Optional[EditPolicy] = None
 
 
 class OntologyObjectPatch(BaseModel):

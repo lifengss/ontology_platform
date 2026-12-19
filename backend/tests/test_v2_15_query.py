@@ -382,7 +382,7 @@ def test_09_invalid_and_oversized():
 
 def _login(username: str, password: str) -> str:
     r = c.post("/api/auth/login", params={"mode": "bearer"},
-               json={"username": username, "password": password})
+               json={"username": username, "password": password, "email": "u-b02@test.local"})
     return _ok(r)["token"]
 
 
@@ -405,6 +405,7 @@ def test_10_auth_and_upload_content_permission():
             _ok(c.post("/api/auth/users", headers=hdr, json={
                 "username": username, "password": "v215-pw-123", "role": "viewer",
                 "grants": [{"scope": "project", "target": PID, "level": level}],
+                "email": f"{username}@test.local",
             }))
             return _login(username, "v215-pw-123")
 

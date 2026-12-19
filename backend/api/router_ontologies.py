@@ -487,6 +487,19 @@ def update_ontology(
     ensure_schema_visible(request, project_id, existing)
     ensure_schema_write(request, project_id, existing)  # V2-06：共享只授 schema 只读（TC-06-08）
     _ensure_editable(existing)  # V2-07（TCE-07-02）：已发布本体须经变更提案
+    # V3.0 FP-D01（VB17/VB18）：If-Match 乐观锁——携带且与当前 updated_at 不符 → 409
+    # （含远端快照供前端做字段级 diff 合并面板）
+    _if_match = request.headers.get("if-match")
+    if _if_match and _if_match != (existing.get("updated_at") or ""):
+        raise ApiError(
+            "STALE_ONTOLOGY",
+            "本体已被其它请求更新，请基于最新版本合并后重试",
+            http_status=409,
+            details={"remote_updated_at": existing.get("updated_at"),
+                     "remote_model": {k: existing.get(k) for k in
+                                      ("name", "description", "objects", "constraints")},
+                     "your_updated_at": _if_match},
+        )
     old_stable_keys = {o.get("id"): o.get("stable_key") for o in existing.get("objects", [])}
     patch = payload.model_dump(exclude_unset=True)
     patch.pop("id", None)

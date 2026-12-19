@@ -344,3 +344,99 @@ def make_nl_steps(trace_id: str, source: str, plan: dict[str, Any],
            "total": outcome.get("total"), "status": outcome.get("status"),
            "trace_id": trace_id})
     return b
+
+
+# --------------------------------------------------------------------------- #
+# V3.0 FP-A05：数据出口摘要（result_digest）——出口可还原、不记明文业务值
+# --------------------------------------------------------------------------- #
+# 出口摘要实例 ID 预览条数（DIGEST_ID_PREVIEW_N，A05 需求②：前 N + 总数口径；
+# env ONTOLOGY_MCP_DIGEST_ID_PREVIEW_N 可配，测试注入不锁死生产默认）
+import os as _os  # noqa: E402  （模块尾部追加区，避免顶部 import 区漂移）
+
+
+def digest_id_preview_n() -> int:
+    try:
+        return max(1, int(_os.getenv("ONTOLOGY_MCP_DIGEST_ID_PREVIEW_N", "20")))
+    except ValueError:
+        return 20
+
+
+def build_result_digest(payload: Any, *, ontology_id: str | None = None,
+                        sensitive_fields: set[str] | None = None) -> dict:
+    """出口摘要（FP-A05）：行数 / 实例 ID（前 N+总数）/ 字段键列表 / 敏感命中 / 数值 min·max·sum。
+
+    需求⑤红线：**不记明文业务值**——数值列只留 min/max/sum 统计，字符串不落原文。
+    payload 兼容：instance_get 返回 dict(items|records/total)、upsert 结果 dict、
+    纯列表、JSON 字符串；解析失败返回 {"kind": "unparsed"}。
+    """
+    digest: dict = {"ontology_id": ontology_id}
+    data: Any = payload
+    if isinstance(data, str):
+        try:
+            data = json.loads(data)
+        except Exception:  # noqa: BLE001
+            digest["kind"] = "unparsed"
+            return digest
+    rows: list = []
+    if isinstance(data, list):
+        rows = [r for r in data if isinstance(r, dict)]
+    elif isinstance(data, dict):
+        for key in ("items", "records", "instances", "results"):
+            v = data.get(key)
+            if isinstance(v, list):
+                rows = [r for r in v if isinstance(r, dict)]
+                break
+    total = data.get("total") if isinstance(data, dict) else None
+    if not isinstance(total, int):
+        total = len(rows)
+    digest["kind"] = "rows" if rows else ("object" if isinstance(data, dict) else "empty")
+    digest["row_count"] = total if rows or total else 0
+    # 实例 ID：前 N + 总数（A05 需求②）
+    ids: list[str] = []
+    for r in rows:
+        rid = (r.get("id") or r.get("record_id")
+               or (r.get("instance") or {}).get("id") if isinstance(r, dict) else None)
+        if isinstance(rid, str):
+            ids.append(rid)
+    n = digest_id_preview_n()
+    digest["instance_ids_preview"] = ids[:n]
+    digest["instance_ids_total"] = len(ids)
+    # 字段键列表（并集，不含平台元数据键）
+    keys: set[str] = set()
+    for r in rows:
+        inst = r.get("instance") if isinstance(r, dict) else None
+        src = inst if isinstance(inst, dict) else (r if isinstance(r, dict) else {})
+        keys.update(k for k in src.keys() if not str(k).startswith("_"))
+    digest["field_keys"] = sorted(keys)[:100]
+    # 敏感命中（A05 需求④ / A07 联动）：命中字段名 + 计数
+    hits: dict[str, int] = {}
+    for f in (sensitive_fields or set()):
+        cnt = 0
+        for r in rows:
+            inst = r.get("instance") if isinstance(r, dict) else None
+            src = inst if isinstance(inst, dict) else (r if isinstance(r, dict) else {})
+            if f in src and src.get(f) not in (None, ""):
+                cnt += 1
+        if cnt:
+            hits[f] = cnt
+    digest["sensitive_fields"] = hits
+    digest["sensitive_hit_count"] = sum(hits.values())
+    # 数值统计（min/max/sum，不记明文）
+    nums: list[float] = []
+    for r in rows:
+        inst = r.get("instance") if isinstance(r, dict) else None
+        src = inst if isinstance(inst, dict) else (r if isinstance(r, dict) else {})
+        for v in (src or {}).values():
+            if isinstance(v, bool):
+                continue
+            if isinstance(v, (int, float)):
+                try:
+                    nums.append(float(v))
+                except Exception:  # noqa: BLE001
+                    pass
+    if nums:
+        digest["numeric_stats"] = {
+            "min": min(nums), "max": max(nums),
+            "sum": round(sum(nums), 9), "count": len(nums),
+        }
+    return digest

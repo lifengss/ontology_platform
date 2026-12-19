@@ -100,15 +100,15 @@ def _setup():
     os.environ["ONTOLOGY_PBKDF2_ITERATIONS"] = "10000"
     auth_svc.ensure_bootstrap()
     r = c.post("/api/auth/login", params={"mode": "bearer"},
-               json={"username": "admin", "password": ADMIN_PW})
+               json={"username": "admin", "password": ADMIN_PW, "email": "u-b02@test.local"})
     assert r.status_code == 200, r.text
     admin = r.json()["data"]["token"]
     for name, pw, role in (("alice", U1_PW, "modeler"), ("bob", U2_PW, "modeler")):
         r = c.post("/api/auth/users", headers=_hdr(admin),
-                   json={"username": name, "password": pw, "role": role})
+                   json={"username": name, "password": pw, "role": role, "email": "u-b02@test.local"})
         assert r.status_code == 201, r.text
         r = c.post("/api/auth/login", params={"mode": "bearer"},
-                   json={"username": name, "password": pw})
+                   json={"username": name, "password": pw, "email": "u-b02@test.local"})
         assert r.status_code == 200, r.text
         _ctx[name] = r.json()["data"]["token"]
     _ctx["admin"] = admin
@@ -199,10 +199,10 @@ def test_platform_scope_admin_only():
     from credential_store import delete_secret
     delete_secret("LLM_API_KEY_carol")
     r = c.post("/api/auth/users", headers=_hdr(_ctx["admin"]),
-               json={"username": "carol", "password": "LlmTest#Carol1", "role": "modeler"})
+               json={"username": "carol", "password": "LlmTest#Carol1", "role": "modeler", "email": "u-b02@test.local"})
     assert r.status_code == 201, r.text
     r = c.post("/api/auth/login", params={"mode": "bearer"},
-               json={"username": "carol", "password": "LlmTest#Carol1"})
+               json={"username": "carol", "password": "LlmTest#Carol1", "email": "u-b02@test.local"})
     carol = r.json()["data"]["token"]
     cr = _get(carol)
     assert cr["effective"]["base_url"] == "http://platform-llm.local/v1"

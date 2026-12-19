@@ -32,6 +32,13 @@ async def auth_filter(request: Request, call_next):
         return await call_next(request)
 
     path, method = request.url.path, request.method
+    # V3.0 A 批（FP-A01）：/mcp/* 不再全局放行。主链路（POST/DELETE/GET streamable/SSE）
+    # 由最外层 McpStreamableMiddleware 拦截并走用户级 token 强制认证；漏到本层的
+    # /mcp/* 请求（如无 session 头的探活 GET）一律 401 UNAUTHENTICATED，不泄露业务数据。
+    if path.startswith("/mcp/"):
+        auth_svc.audit("auth_missing", target=path, detail={"method": method, "surface": "mcp"})
+        return _deny(request, 401, "UNAUTHENTICATED",
+                     "MCP 需用户级 token 认证（V3.0 强制；机器身份单独不放行）")
     if auth_svc.is_public_request(method, path):
         return await call_next(request)
 

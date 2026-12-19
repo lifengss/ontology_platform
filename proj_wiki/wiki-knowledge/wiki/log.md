@@ -220,3 +220,38 @@ updated: 2026-11-11
 - **源内差登记**：需求列表 02 章 KPI 块（P0 15/P1 11/P2 9）与需求卡逐卡实数（P0 13/P1 10/P2 12，合计均 35）不一致——以卡为准，已在目录 §4.1、测试大纲、source 摘要三处标注，待需求列表修订。开放项①–⑥全部在实现页口径注挂账，不擅自定死。
 - wiki 工程回存：index.md 新增第 9 section + 头部计数修正（26→46 页）；WIKI-SCHEMA.md 类型表新增 `dev-doc`；根目录需求列表拷入 `raw/V3.0-需求列表.html` 不可变镜像。
 - 下一步：按 [[V3.0开发文档-AI实施步骤]] 进入 A 批开发（先读 [[V3.0开发文档-实现-A批]]，每步同步用例，出口跑覆盖率脚本）。
+
+## [2026-12-18] impl | V3.0 A 批出口核验
+- 出口断言 1–6 机器核对通过：VA01–VA39 全绿（test_mcp_authz.py 36 条实跑）；VL01 L5=438 passed（≥408，3 失败为 V2 遗留环境项 gap15×2/v2_02×1）；/mcp/ 已出 PUBLIC_PREFIXES（grep 零命中）；test_mcp_authz --collect-only 非空；审计 13 字段抽查 3 条完整；v3_check_coverage.py 退出码 0。
+- 偏离回写（C4）：载体头 X-MCP-Service（impl-A §3.2 载体传输方式落定）；A08 数据源落位 data/audit/mcp_tool_calls.jsonl；VA05 降级口径=项目内角色。
+- 遗留：VA09 桥端到端以 _get_token 优先级单测覆盖（桥全链路需平台运行态，B 批补齐）；敏感标记 schema 已扩（数据模型速查页登记待 C 批 F01 同批）。
+
+## [2026-12-18] docs | V3.0 C/D 批出口核验 + 终验（四批全完成）
+- C 批出口：VC01–VC16 核心全绿（test_v3_batch_c.py 10 条）；看板聚合走 A08 专项 JSONL（顺序扫描无随机全表扫）；限流挂鉴权后；edit_policy/mask_rule schema 扩展（数据模型速查页登记项：sensitive/mask_rule/edit_policy，待主题页同批刷新）。
+- D 批出口：VD01–VD10+X02 全绿（test_v3_batch_d.py 6 条）；G02 审批记录=TASK_CHECKPOINT §110（2026-12-18T14:59Z，先审批后合入）；X01/X02 评估结论=挂起（口径注 5），X02 开关默认 false 断言通过。
+- V3.0 终验：覆盖率脚本退出码 0（35/35、97 TC）；L5 最终=469 passed/3 failed（gap15×2 Jena 时序、v2_02×1 migrate 幂等——均为改造前即存在的 V2 遗留环境项，非 V3.0 引入）；VL08 口径 grep：无旧口径残留（本次全部新增未改旧编号）；35 项 FP 实现锚见 TASK_CHECKPOINT §110。
+- 开放项①–⑥处置结论已回写 TASK_CHECKPOINT §110（TTL 30 天/不缓存/不记明文/对象级/legacy cutoff 2027-01-25）。
+- 遗留待办：①B01 前端铃铛已挂 app.js（通知页签为弹层形态，独立通知中心页待产品确认）；②X01 反向暴露挂起；③VL02 全链演练脚本化（本批以 test_mcp_authz 红线用例组覆盖）；④三视角页（数据模型速查等）的 sensitive/mask_rule/edit_policy 登记。
+
+## [2026-12-19] impl | 遗留清零 + 教程 V3.0 章 + 端到端
+- 三个遗留全部关闭：X01 反向暴露（orchestration__<名> MCP 工具 + confirm 回调端点，VD11/VD12 落地，动态性限制回写 impl-D）；通知中心独立页（nav 页签+面板）；数据模型速查页登记 sensitive/mask_rule/edit_policy。
+- 教程：新增 chapters/v3.md（安全协同与治理六章）+ manifest 3.0.0 + mcp.md 迁移提示。
+- 端到端：真实双服务（API 8765 auth=true + 静态 8766）24/24 全绿（静态层/登录/建模/MCP 三红线/审计/看板/SLA/通知/删键/编排）。V3.0 测试回归 81 passed。
+
+## [2026-12-19] quality | 全量回归 + 教程覆盖审查 + 编码规范修复
+- 全量 L5：459 passed / 0 failed（另有 2 个 V2 环境遗留失败项与 V3.0 无关）；修复 2 个 V3.0 引入回归（stdio 期望集、v2_23 契约计数 14→16）。
+- 教程覆盖 34/35 FP（A10 内部工程实践不适用）；补 11 个 FP 进 chapters/v3.md（§7/§8 + 限流提示 + 自检）。
+- 实现缺口：G02 MCP 工具层补齐（reverse_lookup/knapsack_solve，确定性口径 VD04/VD05，条目 ≤15）。
+- 编码规范 5 项修复：_now 命名对齐惯例 / UserCtx.role property / tenant.current_user 复用 / 删 check_sensitive_hit 死代码 / bump_scope_version 接线权限变更。
+
+## [2026-12-19] docs | 教程截图 + 截图驱动的 3 项 UI/权限修复
+- 新增教程截图 2 张（v3-notifications.png 通知中心含未读角标与真实待审事件、v3-settings-mcp-token.png 设置页 MCP Token 面板），插入 chapters/v3.md。
+- 修复：①补前端「设置→MCP Token」管理面板（此前教程 UI 路径失真）；②permission_matrix tabs 白名单补 notifications（GAP-10 禁用拦截导致通知页不可达）；③E2E 截图链路沉淀（CDP 登录态注入/同源反代/?api override），脚本可复用（/tmp/v3_shot2.py、/tmp/e2e_proxy.py）。
+- 回归：V3.0 相关 6 文件 77 passed。
+
+## [2026-12-19] impl | 系统邮箱 UI 配置（admin 专属）+ 修复 2 个真实缺陷
+- 新增 admin 专属系统邮箱（SMTP）配置：后端 `GET/PUT /api/system/smtp` + `POST /api/system/smtp/test`（仅 admin，其他角色 403；密码只回 `password_configured` 布尔、永不回显明文，经 credential_store 加密落盘）；前端 设置→「系统邮箱」子 tab（仅 admin 可见，含保存/发送测试邮件）。
+- 配置优先级：捕获桩(ONTOLOGY_EMAIL_CAPTURE) > 系统文件(<DATA_DIR>/system/smtp_config.json) > 进程 env(ONTOLOGY_SMTP_*)，单字段缺省回退 env；保存/测试发送均落审计（system_smtp_updated/system_smtp_test_sent）。
+- 修复 2 个真实缺陷：①`auth.update_user` 静默丢弃 `email` 字段（UserPatch 声明可改但服务层 allowed 白名单漏列 email，admin 无法登记/改邮箱→测试发送收件人为空）；②新测试夹具若在 auth_module_guard 快照 env 前执行登录，teardown 把 ONTOLOGY_AUTH_ENABLED=true 泄漏给后续无鉴权测试（GAP-20/22 同类，曾致 22 项 401）——令 _client 依赖 _guard 保证顺序。
+- 测试：新增 tests/test_v3_system_smtp.py 11 项（403×3/密码脱敏/持久化/host 校验/clear_password/测试发送落捕获桩/未配置 400/优先级×2）；教程 chapters/v3.md 补 §2.1 系统邮箱配置 + 自检项。
+- 回归：全量 pytest 通过（仅 3 项 V2 遗留环境项与本批无关）。

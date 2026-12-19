@@ -20,6 +20,8 @@ class ChangesetCreate(BaseModel):
     note: str = ""
     target_version: Optional[str] = None
     supersedes: Optional[str] = None
+    # V3.0 FP-B03：指派审批人（提示性不排他——VB08 任何有 review 权者仍可批）
+    requested_approver: Optional[str] = None
 
 
 class AttributeDeprecate(BaseModel):

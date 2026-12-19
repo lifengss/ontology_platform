@@ -13,7 +13,7 @@ from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 import auth as auth_svc
 from api.dependencies import project_id_param
 from core.responses import ApiError, fail, list_payload, parse_pagination, success
-from schemas.auth import ChangePasswordReq, GrantIn, LoginReq, UserCreate, UserPatch
+from schemas.auth import ChangePasswordReq, GrantIn, LoginReq, McpTokenIssueReq, UserCreate, UserPatch
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -160,6 +160,7 @@ def api_create_user(payload: UserCreate, request: Request):
             [g.model_dump() for g in payload.grants],
             tenant_id=payload.tenant_id,
             department=payload.department,
+            email=payload.email,
         )
     except ValueError as exc:
         raise ApiError("VALIDATION_ERROR", str(exc), http_status=422) from exc
@@ -181,6 +182,14 @@ def api_update_user(user_id: str, payload: UserPatch, request: Request):
         rec = auth_svc.update_user(user_id, patch)
     except ValueError as exc:
         raise ApiError("VALIDATION_ERROR", str(exc), http_status=422) from exc
+    # V3.0 FP-A02：role/grants 变更 → 递增该用户全部未吊销 token 的 scope_version
+    #（留痕"权限已变更"信号；当前授权每次实时重算，不依赖缓存——开放项②口径）
+    if "role" in patch or "grants" in patch:
+        try:
+            import mcp_user_token as ut_svc
+            ut_svc.bump_scope_version(user_id)
+        except Exception:  # noqa: BLE001——留痕失败不阻断权限变更
+            pass
     auth_svc.audit(
         "permission_change", actor=actor.get("username", "-"), target=user_id,
         detail={
@@ -299,3 +308,48 @@ def api_sso_config():
 def api_sso_start():
     """SSO 预留接口：未启用时显式拒绝，不回落匿名登录。"""
     return fail(ApiError("SSO_NOT_ENABLED", "SSO 对接尚未启用，请使用账号密码登录", http_status=403))
+
+
+# --------------------------------------------------------------------------- #
+# V3.0 FP-A02 用户级 MCP token（签发/列表/吊销，设计基线 impl-A §3.1）
+# 用户只能管理自己的 token（self-service）；actor 用登录用户。
+# --------------------------------------------------------------------------- #
+@router.post("/mcp-token")
+def api_issue_mcp_token(request: Request, payload: McpTokenIssueReq):
+    """签发用户级 MCP token。明文仅此一次返回（VA03 完整认证链）。"""
+    user = _current_user(request)
+    import mcp_user_token as ut
+    try:
+        plain, rec = ut.issue_user_token(user["id"], ttl_seconds=payload.ttl_seconds,
+                                         note=payload.note)
+    except ValueError as e:
+        return fail(ApiError("BAD_REQUEST", str(e), http_status=400))
+    auth_svc.audit("mcp_user_token_issued", user["username"], user["id"],
+                   {"token_id": rec["id"], "user_id": user["id"], "note": payload.note})
+    return success({"token": plain, "token_id": rec["id"],
+                    "expires_at": rec["expires_at"], "ttl_seconds":
+                    (rec["expires_at"] - rec["issued_at"]) if rec["expires_at"] else None})
+
+
+@router.get("/mcp-tokens")
+def api_list_mcp_tokens(request: Request):
+    """列出当前用户的 MCP token（脱敏，无明文）。"""
+    user = _current_user(request)
+    import mcp_user_token as ut
+    return success({"items": ut.list_user_tokens(user["id"])})
+
+
+@router.delete("/mcp-token/{token_id}")
+def api_revoke_mcp_token(token_id: str, request: Request):
+    """吊销当前用户的一个 MCP token（VA04：吊销后所有调用 401）。幂等。"""
+    user = _current_user(request)
+    import mcp_user_token as ut
+    rec = ut.lookup_token_rec(token_id)
+    if rec is None or rec.get("user_id") != user["id"]:
+        # 与「不存在」同构（D3 不泄露存在性）
+        return fail(ApiError("NOT_FOUND", "MCP token 不存在", http_status=404))
+    if not rec.get("revoked"):
+        ut.revoke_user_token(token_id, actor=user["username"])
+        auth_svc.audit("mcp_user_token_revoked", user["username"], user["id"],
+                       {"token_id": token_id, "user_id": user["id"]})
+    return success({"revoked": True, "token_id": token_id})

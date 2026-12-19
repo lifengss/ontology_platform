@@ -22,6 +22,11 @@ from api.router_alignment import router as alignment_router  # V2-02 跨本体�
 from api.router_fusion import router as fusion_router  # V2-02 跨本体融合与融合查询（M4-A③）
 from api.router_actions import router as actions_router
 from api.router_audit import router as audit_router  # V2-09 完整审计（M2-D）
+from api.router_audit_mcp import router as audit_mcp_router  # V3.0 FP-A08 MCP 审计
+from api.router_notifications import router as notifications_router  # V3.0 FP-B01 站内信
+from api.router_usage import router as usage_router  # V3.0 FP-E01/E03 用量看板
+from api.router_v3c import router as v3c_router  # V3.0 C 批聚合（D03/D04/F03）
+from api.router_v3d import router as v3d_router  # V3.0 D 批聚合（G01 辅助/G03/G02/X02）
 from api.router_auth import router as auth_router  # V2-05 登录鉴权与 RBAC（M2-A）
 from api.router_changesets import router as changesets_router  # V2-07 变更审批流（M2-E）
 from api.router_capabilities import router as capabilities_router
@@ -211,6 +216,11 @@ app.include_router(trace_router)  # V2-22 过程链 trace（M4-J）
 app.include_router(auth_router)  # V2-05 登录鉴权与 RBAC（M2-A）
 app.include_router(identity_router)  # V2-14i 身份联邦（M2-B）
 app.include_router(audit_router)  # V2-09 完整审计（M2-D）
+app.include_router(audit_mcp_router)  # V3.0 FP-A08 MCP 审计查询/导出（/api/audit/mcp*）
+app.include_router(notifications_router)  # V3.0 FP-B01 站内信（/api/notifications）
+app.include_router(usage_router)  # V3.0 FP-E01/E03 用量看板（/api/usage，admin）
+app.include_router(v3c_router)  # V3.0 C 批聚合路由（/api/v3）
+app.include_router(v3d_router)  # V3.0 D 批聚合路由（/api/v3）
 app.include_router(changesets_router)  # V2-07 变更审批流（M2-E）
 app.include_router(lineage_router)  # V2-08 细粒度血缘（M3-B）
 app.include_router(cdc_router)  # V2-12 流式 CDC（M3-D）
