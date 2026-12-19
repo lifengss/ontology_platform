@@ -756,7 +756,8 @@ def permission_matrix(user: dict[str, Any]) -> dict[str, Any]:
     elif "review" in actions:
         tabs += ["ingest", "approvals"]
     if "admin" in actions:
-        tabs += ["users", "audit"]
+        # usage（用量看板，V3.0 FP-E01/E03）为 admin 专属治理看板（/api/usage 后端 admin 门禁）
+        tabs += ["users", "audit", "usage"]
     return {
         "role": role,
         "role_label": ROLES.get(role, ROLES["viewer"])["label"],

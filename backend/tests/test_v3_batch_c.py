@@ -96,6 +96,62 @@ class TestE01E03Usage:
         r = c.get("/api/usage/dashboard", headers=_hdr(tok))
         assert r.status_code == 403, r.text
 
+    def test_e01_dashboard_username_filter(self):
+        """admin 视角按用户筛选（2026-12-19）：username 参数按 actor_user 过滤，dashboard 与 SLA 同口径。"""
+        import time as _time
+        from config import get_settings
+        from pathlib import Path
+        p = Path(get_settings().data_dir) / "audit" / "mcp_tool_calls.jsonl"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        orig = p.read_text(encoding="utf-8") if p.exists() else ""
+        ts = _time.time()
+        recs = [
+            {"ts": ts, "actor_user": "filter_u1", "mcp_account": "svc_a",
+             "project_id": PID, "tool": "t1", "latency_ms": 10},
+            {"ts": ts, "actor_user": "filter_u2", "mcp_account": "svc_b",
+             "project_id": PID, "tool": "t2", "latency_ms": 20},
+            {"ts": ts, "actor_user": "filter_u1", "mcp_account": "svc_a",
+             "project_id": PID, "tool": "t3", "latency_ms": 30},
+        ]
+        try:
+            with open(p, "a", encoding="utf-8") as f:
+                for r_ in recs:
+                    f.write(json.dumps(r_, ensure_ascii=False) + "\n")
+            # 全部用户：注入的 2 个用户都应出现在 top 消费方
+            r_all = c.get("/api/usage/dashboard",
+                          params={"window": "7d", "project_id": PID}, headers=_hdr(TOK_ADMIN))
+            assert r_all.status_code == 200
+            d_all = r_all.json()["data"]
+            u_all = {u for u, _ in (d_all["top_consumers"]["by_user"] or [])}
+            assert "filter_u1" in u_all and "filter_u2" in u_all
+            # 按用户筛选：filter_u1 恰 2 条（唯一测试用户名，基线无同名记录）
+            r1 = c.get("/api/usage/dashboard",
+                       params={"window": "7d", "project_id": PID, "username": "filter_u1"},
+                       headers=_hdr(TOK_ADMIN))
+            d1 = r1.json()["data"]
+            assert d1["username"] == "filter_u1"
+            assert d1["total_calls"] == 2, d1["total_calls"]
+            u1only = {u for u, _ in (d1["top_consumers"]["by_user"] or [])}
+            assert u1only == {"filter_u1"}
+            # 未匹配用户 → 0 条
+            r0 = c.get("/api/usage/dashboard",
+                       params={"window": "7d", "project_id": PID, "username": "nobody_xyz"},
+                       headers=_hdr(TOK_ADMIN))
+            assert r0.json()["data"]["total_calls"] == 0
+            # SLA 同口径：filter_u1 的 2 条计入 total_calls（daily 合计=total）
+            rs = c.get("/api/usage/sla-report",
+                       params={"project_id": PID, "username": "filter_u1"}, headers=_hdr(TOK_ADMIN))
+            ds = rs.json()["data"]
+            assert ds["username"] == "filter_u1"
+            assert ds["total_calls"] >= 2
+            assert sum(x.get("total", 0) for x in ds["daily"]) == ds["total_calls"]
+        finally:
+            # 恢复原文件（append-only 审计文件，测试不留痕）
+            if orig:
+                p.write_text(orig, encoding="utf-8")
+            elif p.exists():
+                p.unlink()
+
     def test_vc09_10_sla_report_recomputable(self):
         """SLA 三指标可复算（VC09/VC10：与审计原始分布一致）。"""
         r = c.get("/api/usage/sla-report", headers=_hdr(TOK_ADMIN))

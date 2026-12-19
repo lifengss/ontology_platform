@@ -23,28 +23,30 @@ def _require_admin(request: Request):
 
 @router.get("/dashboard")
 def api_dashboard(request: Request, window: str = Query(default="7d"),
-                  project_id: Optional[str] = Query(default=None)):
-    """用量看板四指标（VC05 对账、VC06 admin 门禁）。"""
+                  project_id: Optional[str] = Query(default=None),
+                  username: Optional[str] = Query(default=None)):
+    """用量看板四指标（VC05 对账、VC06 admin 门禁；username=按用户筛选，2026-12-19）。"""
     try:
         _require_admin(request)
     except ApiError as e:
         return fail(e)
     from core.usage import aggregate_usage
-    return success(aggregate_usage(project_id, window))
+    return success(aggregate_usage(project_id, window, username=username))
 
 
 @router.get("/sla-report")
 def api_sla_report(request: Request,
                    week: Optional[str] = Query(default=None),
                    project_id: Optional[str] = Query(default=None),
+                   username: Optional[str] = Query(default=None),
                    format: str = Query(default="json", pattern="^(json|csv|jsonl)$")):
-    """SLA 周报三指标（VC09/VC10：可复算；双格式导出）。"""
+    """SLA 周报三指标（VC09/VC10：可复算；双格式导出；username=按用户筛选）。"""
     try:
         _require_admin(request)
     except ApiError as e:
         return fail(e)
     from core.usage import sla_report
-    rep = sla_report(project_id, week)
+    rep = sla_report(project_id, week, username=username)
     if format == "json":
         return success(rep)
 

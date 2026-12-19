@@ -57,13 +57,16 @@ def _window_seconds(window: str) -> float:
         return 7 * 86400
 
 
-def aggregate_usage(project_id: str | None, window: str = "7d") -> dict:
-    """四指标聚合（E01）。project_id=None 表示全平台。"""
+def aggregate_usage(project_id: str | None, window: str = "7d",
+                    username: str | None = None) -> dict:
+    """四指标聚合（E01）。project_id=None 表示全平台；username=None 表示全部用户
+    （admin 视角按用户筛选，2026-12-19：按 actor_user 精确匹配过滤）。"""
     win = _window_seconds(window)
     since = time.time() - win
     recs = [r for r in _audit_records()
             if float(r.get("ts") or 0) >= since
-            and (project_id is None or r.get("project_id") == project_id)]
+            and (project_id is None or r.get("project_id") == project_id)
+            and (username is None or r.get("actor_user") == username)]
     active_projects = {r.get("project_id") for r in recs if r.get("project_id")}
     by_user: dict[str, int] = defaultdict(int)
     by_account: dict[str, int] = defaultdict(int)
@@ -91,6 +94,7 @@ def aggregate_usage(project_id: str | None, window: str = "7d") -> dict:
         "window": window,
         "generated_at": time.time(),
         "project_id": project_id,
+        "username": username,
         "active_projects": len(active_projects),
         "total_calls": len(recs),
         "top_consumers": {
@@ -122,8 +126,10 @@ def _pending_backlog() -> dict:
     return out
 
 
-def sla_report(project_id: str | None, week: str | None = None) -> dict:
-    """SLA 三指标（E03/VC10：可复算）。week=ISO 周起始日 YYYY-MM-DD；缺省=最近 7 天。"""
+def sla_report(project_id: str | None, week: str | None = None,
+               username: str | None = None) -> dict:
+    """SLA 三指标（E03/VC10：可复算）。week=ISO 周起始日 YYYY-MM-DD；缺省=最近 7 天。
+    username=None 表示全部用户（admin 视角按用户筛选，2026-12-19）。"""
     if week:
         try:
             start = time.mktime(time.strptime(week, "%Y-%m-%d"))
@@ -134,7 +140,8 @@ def sla_report(project_id: str | None, week: str | None = None) -> dict:
     end = start + 7 * 86400
     recs = [r for r in _audit_records()
             if start <= float(r.get("ts") or 0) < end
-            and (project_id is None or r.get("project_id") == project_id)]
+            and (project_id is None or r.get("project_id") == project_id)
+            and (username is None or r.get("actor_user") == username)]
     total = len(recs)
     latencies = sorted(float(r.get("latency_ms") or 0) for r in recs)
     p95 = latencies[min(len(latencies) - 1, math.ceil(0.95 * len(latencies)) - 1)] \
@@ -147,6 +154,7 @@ def sla_report(project_id: str | None, week: str | None = None) -> dict:
     return {
         "week_start": time.strftime("%Y-%m-%d", time.gmtime(start)),
         "project_id": project_id,
+        "username": username,
         "total_calls": total,
         "availability": round(total / total, 4) if total else None,  # 成功/总（放行即成功口径）
         "p95_latency_ms": p95,
