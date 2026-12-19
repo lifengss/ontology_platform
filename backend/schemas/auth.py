@@ -5,6 +5,9 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
+# V3.0：站内信/通知依赖用户邮箱——统一邮箱格式口径（basic RFC 5322 子集）
+EMAIL_PATTERN = r"^[^@\s]+@[^@\s]+\.[^@\s]+$"
+
 
 class LoginReq(BaseModel):
     username: str = Field(min_length=1, max_length=80)
@@ -39,8 +42,9 @@ class UserCreate(BaseModel):
     grants: list[GrantIn] = Field(default_factory=list)
     tenant_id: Optional[str] = None  # V2-06：租户绑定（缺省 default）
     department: Optional[str] = None  # 部门（独立于租户，仅展示/归属标签，缺省空串）
-    # V3.0 FP-B02：注册邮箱必填（VB03：缺失 422）
-    email: str = Field(min_length=3, max_length=254, description="注册邮箱（必填）")
+    # V3.0 FP-B02：注册邮箱必填（VB03：缺失 422）+ 格式校验（站内信投递依赖有效邮箱）
+    email: str = Field(min_length=3, max_length=254, pattern=EMAIL_PATTERN,
+                       description="注册邮箱（必填，格式如 name@company.com）")
 
 
 class UserPatch(BaseModel):
@@ -48,8 +52,9 @@ class UserPatch(BaseModel):
     role: Optional[Literal["admin", "modeler", "reviewer", "viewer"]] = None
     grants: Optional[list[GrantIn]] = None
     disabled: Optional[bool] = None
-    # V3.0 FP-B02：资料邮箱（可更新）
-    email: Optional[str] = Field(default=None, min_length=3, max_length=254)
+    # V3.0 FP-B02：资料邮箱（可更新；传值须合格式，存量空邮箱由此补录）
+    email: Optional[str] = Field(default=None, min_length=3, max_length=254,
+                                 pattern=EMAIL_PATTERN)
     password: Optional[str] = Field(default=None, min_length=8, max_length=256)
     tenant_id: Optional[str] = None  # V2-06：调整用户租户归属
     department: Optional[str] = None  # 部门（独立于租户）

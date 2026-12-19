@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import os
+import re
 from datetime import datetime, timezone
 from typing import Any
 
@@ -13,7 +14,8 @@ from fastapi import APIRouter, Depends, File, Query, Request, UploadFile
 import auth as auth_svc
 from api.dependencies import project_id_param
 from core.responses import ApiError, fail, list_payload, parse_pagination, success
-from schemas.auth import ChangePasswordReq, GrantIn, LoginReq, McpTokenIssueReq, UserCreate, UserPatch
+from schemas.auth import (EMAIL_PATTERN, ChangePasswordReq, GrantIn, LoginReq,
+                          McpTokenIssueReq, UserCreate, UserPatch)
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -221,7 +223,10 @@ def api_delete_user(user_id: str, request: Request):
 
 @router.post("/users/import")
 async def api_import_users(file: UploadFile = File(...), request: Request = None):
-    """Excel 批量添加用户：逐行解析（账号/密码/角色/部门/租户/权限），失败行返回明细。"""
+    """Excel 批量添加用户：逐行解析（账号/邮箱/密码/角色/部门/租户/权限），失败行返回明细。
+
+    V3.0：邮箱列必填（与 UI 创建一致）——缺列 400，行内空邮箱/格式错误 → failed 明细。
+    """
     actor = _current_user(request)
 
     # 仅支持 .xlsx / .xls
@@ -243,9 +248,10 @@ async def api_import_users(file: UploadFile = File(...), request: Request = None
         raise ApiError("BAD_REQUEST", "文件内容为空", http_status=400)
 
     header = rows[0]
-    # 期望表头：账号/密码/角色/部门/租户/权限（密码列可缺省：该行使用系统默认初始密码）
+    # 期望表头：账号/密码/角色/部门/租户/权限/邮箱（密码列可缺省：该行使用系统默认初始密码；
+    # 邮箱列必填：站内信/通知依赖用户邮箱，V3.0 强制口径与 UI 创建一致）
     col = {h.strip(): i for i, h in enumerate(header) if h is not None}
-    required = ("账号",)
+    required = ("账号", "邮箱")
     missing = [k for k in required if k not in col]
     if missing:
         raise ApiError("BAD_REQUEST", f"缺少必填列: {'、'.join(missing)}", http_status=400)
@@ -261,6 +267,7 @@ async def api_import_users(file: UploadFile = File(...), request: Request = None
             return str(v).strip() if v is not None else ""
 
         username = _cell("账号")
+        email = _cell("邮箱")
         password = _cell("密码")
         role = _cell("角色") or "viewer"
         department = _cell("部门")
@@ -270,9 +277,14 @@ async def api_import_users(file: UploadFile = File(...), request: Request = None
                 raise ValueError("密码长度至少 8 位（留空则用系统默认初始密码）")
             if not username:
                 raise ValueError("账号不能为空")
+            if not email:
+                raise ValueError("邮箱不能为空（站内信/通知依赖邮箱，必填）")
+            if not re.fullmatch(EMAIL_PATTERN, email):
+                raise ValueError(f"邮箱格式不正确: {email}")
             rec = auth_svc.create_user(
                 username, password or None, role, [],
                 tenant_id=tenant_id or None, department=department or None,
+                email=email,
             )
             created.append(rec)
         except ValueError as exc:

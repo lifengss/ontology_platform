@@ -157,7 +157,8 @@ def test_import_empty_password_uses_default():
     """TC-PP-07：导入密码列留空 → 默认初始密码 + 强制改密。"""
     admin = _setup_auth("um-admin-pw")
     hdr = _b(admin)
-    buf = _mk_users_table([["账号", "密码", "角色"], ["importee", "", "viewer"]])
+    buf = _mk_users_table([["账号", "邮箱", "密码", "角色"],
+                           ["importee", "importee@test.local", "", "viewer"]])
     r = c.post("/api/auth/users/import", headers=hdr,
                files={"file": ("users.xlsx", buf,
                                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")})

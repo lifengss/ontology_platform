@@ -160,26 +160,35 @@ def test_import_users():
             "username": "um-exists", "password": "um-pw-123456", "role": "viewer", "email": "u-b02@test.local"}))
 
         data = _mk_users_table([
-            ["账号", "密码", "角色", "部门", "租户"],
-            ["um-imp1", "um-pw-123456", "viewer", "研发部", "t-alfa"],
-            ["um-imp2", "um-pw-123456", "modeler", "市场部", "t-beta"],
-            ["um-exists", "um-pw-123456", "viewer", "", ""],        # 重名 → 失败
-            ["um-imp3", "short", "viewer", "", ""],                  # 密码过短 → 失败
-            ["", "", "", "", ""],                                    # 空行 → 跳过
+            ["账号", "邮箱", "密码", "角色", "部门", "租户"],
+            ["um-imp1", "um-imp1@test.local", "um-pw-123456", "viewer", "研发部", "t-alfa"],
+            ["um-imp2", "um-imp2@test.local", "um-pw-123456", "modeler", "市场部", "t-beta"],
+            ["um-exists", "um-exists@test.local", "um-pw-123456", "viewer", "", ""],      # 重名 → 失败
+            ["um-imp3", "", "um-pw-123456", "viewer", "", ""],                           # 邮箱为空 → 失败（V3.0 必填）
+            ["um-imp4", "bad-email", "um-pw-123456", "viewer", "", ""],                  # 邮箱格式错误 → 失败
+            ["", "", "", "", "", ""],                                                    # 空行 → 跳过
         ])
         res = _ok(c.post("/api/auth/users/import", headers=hdr,
                          files={"file": ("users.xlsx", data,
                                          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")}))
         assert res["created"] == 2, res
-        assert res["total"] == 4, res
+        # total = created + failed（空行跳过不计）
+        assert res["total"] == 5, res
         fail_rows = {f["row"] for f in res["failed"]}
-        assert 4 in fail_rows and 5 in fail_rows, res["failed"]
+        assert {4, 5, 6} <= fail_rows, res["failed"]
+        fail_reasons = {f["row"]: f["reason"] for f in res["failed"]}
+        assert "邮箱不能为空" in fail_reasons[5], fail_reasons
+        assert "邮箱格式不正确" in fail_reasons[6], fail_reasons
 
         # 成功行确实创建
         lst = _ok(c.get("/api/auth/users", headers=hdr))["items"]
         names = {x["username"] for x in lst}
         assert "um-imp1" in names and "um-imp2" in names
         assert "um-imp3" not in names
+        assert "um-imp4" not in names
+        # 导入行邮箱落库（V3.0 必填口径）
+        u1 = next(x for x in lst if x["username"] == "um-imp1")
+        assert u1["email"] == "um-imp1@test.local"
 
         # 非法扩展名 → 400
         _err(c.post("/api/auth/users/import", headers=hdr,
