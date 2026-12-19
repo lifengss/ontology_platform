@@ -111,3 +111,9 @@ scripts/_migration_out.zip
 # —— hotfix/ 下 start-services 的备份/变体（正式脚本在 installer/scripts/）——
 hotfix/start-services-fixed.ps1
 hotfix/start-services.ps1.bak-*
+
+# PPT / 宣发素材（本地展示用，不随仓库提交，2026-12-19）
+_ppt_check_*.png
+/_ppt_chk/
+/格物本体平台-宣发介绍PPT.html
+/格物本体平台V2.0 介绍.pdf

@@ -2547,3 +2547,90 @@ es.derived 返回摘要（id/authoritative/note），完整记录经 GET /derive
 - 提交 `7e4c2a6 feat(v3.0): 四批35FP全部落地+遗留清零+教程V3.0+邮件通知与系统邮箱UI配置`：58 文件 +6637/-131（V3.0 四批全部新增代码/通知模块/系统邮箱 API+UI/教程 V3.0 章节与 2 张截图/checkpoint §108–§116/测试 11 项等）。
 - 推送前清理：`.pydeps/`（26MB 本地 pip 自装依赖）加入 .gitignore 不入库；敏感文件核验通过（仓库内无 SMTP 密码——仅公开联系方式邮箱地址）。
 - 凭据：用户当场提供的 PAT 以临时 URL 推送，未写入 remote/credential store/git config；提交身份沿用历史提交者（Vilay Lee (李峰)-浪潮信息 <lif_lc@inspur.com>，仅环境变量指定）。
+
+## §118 本地落后检出与同步：codeload+API 离线重建远端 2 提交（git 443 通道持续被 reset，2026-12-19）
+- **背景**：用户指示"查看 GitHub 是否有更新，同步到本地后查验是否还能推送、token 是否更新"。检出：**远端领先本地 2 提交**——`7e4c2a6`（feat v3.0 四批35FP落地+教程V3.0+邮件通知/系统邮箱UI，58 文件 +6637/-131，2026-12-19T14:18:27Z）与 `6eecb1d`（§117 checkpoint，单文件 +134，2026-12-19T14:34:05Z），均为另一终端以同一身份推送。本地停留在 `d2e9129`（§107）。
+- **token 结论**：**未更新，仍有效**。`$TEMP/gh_token.txt`（40 字节，11-23 生成）经 `api.github.com/user` 鉴权返回 `lifengss` 正常，codeload/git push 均接受。§117 所述"用户当场提供的 PAT"即此 token 的复用。
+- **通道诊断**：git 的 443 通道持续 `Connection was reset`（ls-remote/fetch/clone/push 全部失败），而 curl 到 `api.github.com`/`codeload.github.com` 完全正常（HTTP 200，tarball 12.99MB/2.9s）。HTTP/1.1 降级+低速守护对探测有效但对大流量不稳定。
+- **同步方法（离线重建，SHA 逐位一致）**：
+  1. codeload 下载 `6eecb1d` 的完整工作树 tarball；
+  2. API compare 取 `7e4c2a6` 的 58 个文件清单（filename→新 blob sha）+ `TASK_CHECKPOINT.md` 的 unified patch（C1 版本= d2e9129 版本+129 行追加，因 tarball 里是 C2 版）；
+  3. `hash-object -w` 校验 58/58 blob 与 API 声明逐位一致（含中文文件名、二进制 xlsx/截图）；临时索引 `read-tree d2e9129^{tree}` + `update-index --add --cacheinfo` 重建 C1 树 `c9e30867`（与 API 一致）；
+  4. **关键坑**：`commit-tree` 用 API 返回的 `14:18:27Z` 重建 commit SHA 不匹配——扫遍 ±12h 时区×消息带/不带尾换行，最终命中条件=**作者/提交者日期 `+0000` 且消息保留原始 commit 对象的尾换行**（API 的 commit 消息被截掉末尾 \n，GitHub 网页端 commit 时 git 对象实际以 +0000 存储）。两提交对象 SHA 与远端**逐位一致**后导入本地 odb。
+  5. `update-ref refs/heads/main 6eecb1d` + `reset --hard`：`git diff HEAD` 为空（0 行 diff-index），抽查 TASK_CHECKPOINT.md/router_v3c.py/app.js 工作区 hash==HEAD blob。
+- **推送通道验证**：推临时分支 `_sync_probe`（new branch 成功）→ 立即 `--delete` 清理。通道可用。
+- **边界**：本地 main 与远端完全一致（`6eecb1d`）；未 commit/push 新提交（§118 checkpoint 本身待提交，听用户指令）。工作树残留 10 个未跟踪文件（`_ppt_check_*.png`×7、`_ppt_chk/`、`格物本体平台-宣发介绍PPT.html`、`格物本体平台V2.0 介绍.pdf`）——非本次会话产生（PPT 制作遗留），未动。**坑位**：GitHub API 的 commit message 会去掉原始 commit 对象末尾的 `\n`，离线重建 commit 对象时须补回，否则 SHA 不匹配；`git update-index --cacheinfo` 添加新路径必须带 `--add`；`ls-tree` 中文路径需 `-c core.quotepath=off` 否则带八进制转义引号。
+
+## §119 站内信/通知交互改造：铃铛移到顶栏用户名旁 + 列表页表格化 + sender 字段（2026-12-19）
+- **用户指令（设计稿）**：铃铛从侧栏移到显式用户名（admin）旁，**只保留铃铛图标**，悬停提示"通知/站内信"，点击弹出站内信列表**显示前 10 条**+"更多"超链接，**未读加粗、已读变淡**；点"更多"跳转站内信列表页，含该用户**所有**站内信，**一页最多 30 条**，表头=**日期/标题/发件人/类型（通知/会签/提醒/警告等）/内容（仅一行，多余 … 代替）**；点击条目查看完整内容。
+- **后端 sender 字段**（`backend/notification/__init__.py` + 各调用点）：
+  - `publish_event` 落库 `sender`；`list_inbox` 返回 `sender`（历史记录缺省 `""`，前端兜底显示"系统"）。
+  - 调用点补 sender：`router_changesets.py`（`actor` 触发人）、`router_projects.py`（"系统"）、`notification/announce.py`（"系统"）、`notification/alerts.py`（`event.sender or payload.who or "系统"`）。
+  - API 级验证：`pytest tests/test_v3_batch_b.py tests/test_v3_system_smtp.py` = **26 passed**；`GET /api/notifications?page=1&page_size=10` 返回 sender/read 正确。
+- **前端**（`frontend/index.html` + `app.js`，script 版本 `app.js?v=20261219b`）：
+  - `index.html`：header 用户名 `#currentUserLabel` 与 `#logoutBtn` 之间新增 `#notifBell`（SVG 铃铛 18px + `title="通知/站内信"` + `onclick="showNotificationsPanel()"`）；emoji 🔔 码点 `&#128276;` 无效已弃用，改内联 SVG。
+  - 通知中心页改为 `<table>`：thead 日期/标题/发件人/类型/内容，tbody `#notificationsPageList`，footer flex 分页；"只看未读" checkbox（onchange 重置 `state.notifPage=1`）+ 刷新按钮。
+  - `app.js`：删侧栏动态铃铛与 `markNotifRead`；新增 `NOTIF_TYPE_LABELS`（changeset_pending→变更待审、cosign_request→会签、sla_breach→SLA 超时、sensitive_alert→敏感告警等）、`_notifTypeBadge`（severity critical/warning/info 配色）、`showNotificationsPanel`（前 10 条，未读 `font-bold`/已读 `opacity-50`，"更多 ›"→`closeNotifPanel();switchTab('notifications')`）、`closeNotifPanel`、`_cacheNotifItems`、`openNotifDetail(id)`（showModal 详情 + 未读自动 `POST /read` + 实时刷新角标）、`renderNotificationsPage`（分页 30/页，`state.notifPage`，上一页/下一页 disabled 态）。`NOTIF_PAGE_SIZE=30`。
+  - 弹层结构：单 wrapper `#notifPopWrap`（fixed inset-0 z-40，点背景关闭）内含 `#notifPop`（fixed z-50 top:52px right:16px w-420px）；"更多"为无 href 的 `<a>`（靠 onclick，不进可交互快照）。
+  - 详情复用现有 `showModal`（`#ingestModal` 容器，无关闭按钮，靠点背景——既有行为，非本次引入）。
+- **浏览器实测（viewId c64abd，admin 已登录）**全部通过：
+  ① 铃铛 SVG 正常渲染于用户名旁，未读角标实时更新（演示 4 条→点 1 条后 2→1→0）；
+  ② 点铃铛弹层：4 条 + 类型徽章 + 未读加粗/已读变淡 + "更多 ›" 正常；
+  ③ 点条目→详情弹窗（标题/类型徽章/发件人 zhang_wei/日期/已读状态/完整正文），角标实时 -1（自动标记已读生效）；
+  ④ "更多"→列表页：5 列表头、内容单行 `…` 截断、未读加粗/已读变淡、"共 4 条 · 第 1 / 1 页" + 上下页 disabled；
+  ⑤ 列表行点击（`<tr data-nid>` 走 `_cacheNotifItems` 缓存路径）开详情正常；
+  ⑥ "只看未读"勾选：仅剩 1 条未读（加粗）、页脚"共 1 条（仅未读）· 第 1 / 1 页"、页码重置；
+  ⑦ 控制台 0 error。
+- **演示数据**：向 `backend/data/shared/notifications.json` 注入 4 条演示信（zhang_wei 变更待审、li_na 会签、wang_fang 敏感告警已读、系统 SLA 超时已读）——backend/data 被 gitignore 不进仓库，留待用户决定是否清理。
+- **边界/未决**：本次功能（backend 4 文件 + frontend 2 文件）+ 此前 §118 checkpoint + `.gitignore` PPT 忽略项**均未 commit/push**（听用户指令）。服务保持运行（后端 uvicorn :8000 --reload、前端 :8080）供用户查看。
+
+## §120 用户邮箱强制：创建必填 + 存量补录提醒 + Excel 导入邮箱必填（2026-12-19）
+- **用户指令**：站内信功能已落地，但用户管理/创建用户页没有邮箱填写处——创建用户应**强制提供邮箱**，**存量用户提醒管理员补录**。
+- **现状盘点**：后端 `UserCreate.email` 必填（V3.0 FP-B02，缺失 422）但前端表单**无邮箱输入框**（UI 创建会 422 失败）；`_public_user` 返回 `email` 但列表页**无邮箱列**（admin/lifeng 存量 email 均为空，无法补录）；**Excel 导入是漏洞**——表头无邮箱列，导入用户 email 落空串；schema 只校验长度不校验格式。
+- **后端改动**：
+  ① `backend/schemas/auth.py`：导出 `EMAIL_PATTERN`（`^[^@\s]+@[^@\s]+\.[^@\s]+$`，basic RFC 5322 子集）；`UserCreate.email` 与 `UserPatch.email` 加 `pattern=EMAIL_PATTERN`（传值须合格式，空邮箱补录不受阻）。
+  ② `backend/api/router_auth.py` `api_import_users`：表头 `required` 增"邮箱"（缺列 400）；行级校验：空邮箱→"邮箱不能为空（站内信/通知依赖邮箱，必填）"、格式错→"邮箱格式不正确: x"（均进 failed 明细）；`create_user` 传 `email`。导入 docstring 与前端提示同步表头为 账号/邮箱/密码/角色/部门/租户/权限。
+- **前端改动**（`frontend/index.html` + `app.js`，script 版本 `app.js?v=20261219c`）：
+  ① 新增用户表单：账号下方加 `#newAuthEmail`（type=email，必填，占位 name@company.com）；`createAuthUser` 空邮箱/格式错前端拦截（toast），POST 载荷带 `email`，成功后清空输入框。
+  ② 用户表格：thead 增"邮箱"列（6 列，空态 colspan=6）；每行 `#email_{id}` 可编辑 input，空邮箱行琥珀色高亮 + placeholder"待补充（站内信/通知需要）"；表格上方 `#authUserNoEmailBar` 提醒条：`⚠ N 位用户未登记邮箱（名单）——站内信/通知无法送达，请在「邮箱」列补录后点「保存」`，全补齐后自动隐藏。
+  ③ `saveAuthUser`：邮箱有值时前端格式校验（错则 focus 输入框），**空串不传**（schema 传值须合格式，空串会 422——存量空邮箱走"填了再保存"路径，不误清空）。
+- **测试**：`tests/test_user_management.py::test_import_users` 表头加邮箱列，新增"空邮箱→failed（第5行）/格式错误→failed（第6行）"断言 + 成功行邮箱落库断言（坑：`total = created + failed`，空行跳过不计，首次写 total=6 应为 5）；`tests/test_password_policy.py::test_import_empty_password_uses_default` 表头补邮箱列。回归 `test_user_management + test_password_policy + test_v3_batch_b + test_v3_system_smtp` = **35 passed**；全量扫描 tests 目录其余 `POST /api/auth/users` 载荷 email 均为合法格式（pattern 无破坏）。
+- **浏览器实测（viewId c64abd）**：补录提醒条正确显示"⚠ 2 位用户未登记邮箱（admin、lifeng）"；admin/lifeng 邮箱列空值琥珀高亮；创建表单空邮箱→toast 拦截、非法格式→toast 拦截、合法创建→列表即时出现且邮箱落库显示（落库核验 auth_users.json）；给 admin 补录 `admin@example.com` 保存后落库生效、提醒条实时刷新为"⚠ 1 位（lifeng）"；临时测试用户 `email_test_tmp` 已清理（直接删数据文件记录，JsonStore 无内存缓存影响，刷新列表确认移除）；控制台 0 error。
+- **边界/未决**：admin 邮箱已补录为 `admin@example.com`（用户本人邮箱 `lif_lc@ieisystem.com` 若需改请在 UI 邮箱列直接改）；lifeng 仍待补录（提醒条持续显示）；本批改动（backend 3 文件 + frontend 2 文件 + 测试 2 文件）未 commit/push（听用户指令）。`UserPatch.email` 传空串仍会 422（有意为之：防止误清空，补录语义=填了再保存）。
+
+## §121 用量看板 UI 补全 + prefs 方法//api/v3 前缀回写 + API 接口清单补 V3.0 全量端点（2026-12-19）
+- **用户指令**：① 用量看板 UI 补全（此前 error 级发现：教程 v3.md 声称有"用量看板"但前端无页面）；② 回写 prefs 方法与 /api/v3 聚合前缀到实现批文档；③ API 接口清单.md 补到 V3.0 全量端点。
+- **后端路由现状盘点**（以 `backend/api` 实际为准）：C 批 `router_v3c.py` 与 D 批 `router_v3d.py` 均 `APIRouter(prefix="/api/v3")`（共享聚合前缀，main.py 分别 include）；`router_notifications.py`=`/api/notifications`、`router_usage.py`=`/api/usage`（admin 门禁）、`router_audit_mcp.py`=`/api/audit`（mcp 子路径）、`router_auth.py` MCP token=`/api/auth/mcp-token*`、`router_system.py` SMTP=`/api/system/smtp*`、todos=`GET /api/projects/{project_id}/todos`。
+- **① 用量看板 UI**（`frontend/index.html` + `app.js`，script 版本 `app.js?v=20261219d`）：
+  - 侧栏新增 `data-tab="usage"` 入口（通知之后）；新增 `<section id="usage">`：顶部四指标卡（活跃项目/总调用/待审变更单/待审候选）+ Top 消费方双栏（按用户/按服务账号，条形）+ 健康度趋势表（按日次数+成功率）+ 窗口选择（24h/7d/30d）+ 项目下拉（缺省全平台）；右侧 SLA 周报表（周起始/总调用/可用率/P95）+ 周起始日期 + CSV/JSONL 导出。
+  - **坑**：`api()` 封装无条件注入当前项目 `project_id`，会把"全平台"看板误过滤到当前项目——用量看板改用裸 `fetch(API_BASE+path, {credentials:'include'})`（`_usageFetch`），精确控制 `project_id` 可选参数。
+  - 403 兜底：非 admin 调 `/api/usage` 返回 403 → 显示"仅管理员可查看"提示条（`#usageForbidden`），不抛错。
+  - **权限白名单坑（§113 同类）**：新 tab 须登记后端 `auth/__init__.py` permission_matrix——`usage` 加入 admin 档（`tabs += ["users","audit","usage"]`）；前端 `_TAB_PERM_REQ` 加 `usage:['admin']`（非 admin 提示"需要管理权限"）。漏登记会被平台级门控置灰（GAP-10 回归）。
+  - **--reload 不生效**：改 `auth/__init__.py` 后 uvicorn --reload 未热载（权限矩阵仍无 usage）→ `taskkill /T` 杀监督进程 50840（连带子进程 7264）后重启 `python -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload`（新 task WHA8FN）才生效。**坑位**：--reload 对部分模块改动偶发不触发，权限/启动期常量改动须显式重启。
+- **② 实现批文档回写**（`proj_wiki/wiki-knowledge/wiki/`）：
+  - **B批** §3.1 HTTP 契约：prefs 原写单一 `PUT /api/notifications/prefs` → 回写为实际 `GET`（读）+`POST`（写）两端点（`router_notifications.py` 实际契约），加回写注。
+  - **C批** §3 开头加权威回写块：C 批端点挂**聚合前缀 `/api/v3`**，列实现实际路径表（`/api/v3/alignment/threshold` GET、`/api/v3/alignment/rename` POST、`/api/v3/ontologies/{oid}/referenced-by` GET、`/api/v3/metric-template` POST、`/api/v3/orchestration/runs/{run_id}/confirm` POST）；注明 §3.x 散文里的相对路径（如 `/api/align/rename`）为设计基线示意，与实现路径有差异。
+  - **D批** §3 开头加同款回写块（`/api/v3/dictionary/validate-entry`、`/api/v3/field-map-templates[/{id}]`、`/api/v3/expr/argmax`、`/api/v3/expr/within-tol`、`/api/v3/derived-graph/status`）；§3.3 模板 CRUD 行 `/api/ingest/field-map-templates`→`/api/v3/field-map-templates`；**特别注明 G01 删键实际在 `PATCH /api/ingest/instances/{id}`（非 /api/v3 前缀）**。
+  - 三文档 frontmatter `updated` 2026-12-18→2026-12-19。
+- **③ API 接口清单.md 补 V3.0 全量端点**（frontmatter updated 同步 2026-12-19）：原清单只到 V1/V2 早期（2026-10-20）。新增"V3.0 全量端点"章节，分 7 组：认证与用户（mcp-token 签发/列表/吊销 + users/import）、站内信 5 端点、MCP 审计 3 端点、用量看板 2 端点、C 批 5 端点（/api/v3）、D 批 8 端点（/api/v3，含 G01 删键注）、系统邮箱 3 端点、项目待办 1 端点。
+- **全量核对**：拉 `GET /openapi.json` 枚举 45 个 V3 相关路径，与清单逐一比对**完全一致**（无遗漏/无虚增）。
+- **浏览器实测（viewId c64abd，admin）**：用量看板页渲染正常——四指标卡（待审候选 46，余 0 因该窗口无 MCP 调用）、空态提示"该窗口内暂无 MCP 调用记录"、SLA 周报（总调用 0/可用率 —）、窗口切 30d 重新生成（meta 更新）、项目下拉/导出按钮就位；控制台 0 error。
+- **回归**：`test_rbac_tab_matrix + test_v3_batch_c + test_vs4 + test_user_management + test_password_policy` = **28 passed**（usage tab 加入不破坏 RBAC 包含式断言）。
+- **边界/未决**：本批改动（frontend index.html+app.js、backend auth/__init__.py、wiki 文档 4 个：B/C/D 批+接口清单）未 commit/push（听用户指令）；后端重启为新 task WHA8FN（--reload）。教程 v3.md "用量看板"声称与前端现已一致（error 级发现消除）。
+
+## §122 用量看板 admin 视角加"按用户"筛选（项目筛选前端已有，补 username 全链路）（2026-12-19）
+- **用户指令**：看板保持 admin 专属（普通用户不需要看）；admin 视角下加"按项目/按用户"筛选——项目筛选前端下拉已有，本次补**按用户**全链路（后端原本无 username 过滤）。
+- **后端**：
+  ① `backend/core/usage.py`：`aggregate_usage`/`sla_report` 增 `username: str | None = None` 参数，按 `actor_user == username` 过滤审计记录；返回值带 `username` 标识（前端 meta 显示筛选维度）。
+  ② `backend/api/router_usage.py`：`GET /api/usage/dashboard`、`GET /api/usage/sla-report` 增 `username` 查询参数透传（admin 门禁不变，VC06）。
+- **前端**（`frontend/index.html` + `app.js`，script 版本 `app.js?v=20261219e`）：
+  ① 看板工具栏项目下拉后加"按用户"下拉 `#usageUser`（默认"全部用户"，选项来自 `/api/auth/users` 用户名，`_usageFillUserSelect` 异步填充，失败保留默认不阻断）；
+  ② `_usageProjectParam` 统一拼 `project_id`+`username` 参数，dashboard/SLA 加载/SLA 导出三处同源同口径；
+  ③ meta 行显示筛选维度（`全平台/项目 x · 全部用户/用户 x`）；
+  ④ **SLA 卡联动**：`loadUsageDashboard` 成功后连带 `loadSlaReport()`（否则看板选了某用户、SLA 还是全量，口径不一致）；switchTab 钩子去掉重复的 loadSlaReport。
+- **测试**：`test_v3_batch_c.py` 新增 `test_e01_dashboard_username_filter`——临时向 `data/audit/mcp_tool_calls.jsonl` 注入 3 条（filter_u1×2/filter_u2×1，finally 恢复原文件不留痕），断言：全部用户两人都出现、`username=filter_u1` → total_calls==2 且 by_user 只有 filter_u1、未匹配用户 → 0、SLA 同口径 daily 合计==total。回归 `test_v3_batch_c.py` = **11 passed**。
+- **API 级验证**（演示数据 5 条：admin×3/lifeng×2，`data/audit/mcp_tool_calls.jsonl` 新建，backend/data gitignored）：全部→total 5 {admin:3, lifeng:2}；`username=admin`→total 3 {admin:3}；`sla-report?username=lifeng`→total 2，daily 合计 2。
+- **浏览器实测（viewId c64abd，admin）**：用户下拉填充 [admin, lifeng]；初始 meta"全平台 · 全部用户"；切 admin → meta"全平台 · 用户 admin"、总调用 5→3、Top 消费方只剩 admin/svc_demo、SLA 卡同口径联动；控制台 0 应用报错（1 条 SyntaxError 为 CDP 探测脚本自身误用 `.text-[11px]` 选择器所致，非应用代码）。
+- **坑位**：--reload 再次未热载核心模块改动（username 过滤首次验证全部用户/单用户返回相同值）→ 重启后端（旧 task 20036/35148 已 taskkill，新 task **a3wgAQ**）。**--reload 对已加载模块的函数签名/逻辑改动不可靠，后端逻辑改动一律显式重启**。
+- **文档**：`API 接口清单.md` dashboard/sla-report 行补 `username` 参数说明。
+- **边界/未决**：演示数据 5 条仍在 `data/audit/mcp_tool_calls.jsonl`（供用户查看筛选效果，可删文件即清空看板演示数据）；本批改动（core/usage.py、api/router_usage.py、frontend 2 文件、test_v3_batch_c.py、API 接口清单.md）未 commit/push（听用户指令）。
