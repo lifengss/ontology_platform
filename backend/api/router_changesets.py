@@ -287,6 +287,7 @@ def submit_changeset(ontology_id: str, req: ChangesetCreate, request: Request,
         notif_svc.publish_event({
             "event_type": "changeset_pending",
             "recipients": [_uname2id[x] for x in _recips if x in _uname2id],
+            "sender": actor,
             "title": f"变更单待审：{rec.get('name', '')} → {cs['target_version']}",
             "body": f"{actor} 提交了不兼容变更（{len(breaking)} 项），等待审批。",
             "payload": {"changeset_id": cs["id"], "ontology_id": ontology_id,

@@ -329,6 +329,7 @@ def project_todos(request: Request, project_id: str):
                 notif_svc.publish_event({
                     "event_type": "sla_breach",
                     "recipients": _recips,
+                    "sender": "系统",
                     "title": f"待办 SLA 超时：{rec.get('name')}（{breach_events} 项滞留 >{sla_hours:g}h）",
                     "body": f"项目「{rec.get('name')}」有 {breach_events} 项待办超过 SLA（{sla_hours:g} 小时），请及时处理。",
                     "payload": {"project_id": project_id, "breach_count": breach_events},

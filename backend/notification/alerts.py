@@ -57,6 +57,7 @@ def emit_alert(event: dict) -> None:
             publish_event({
                 "event_type": event.get("event_type"),
                 "recipients": event.get("recipients"),
+                "sender": str(event.get("sender") or (event.get("payload") or {}).get("who") or "系统"),
                 "title": event.get("title") or str(event.get("event_type")),
                 "body": event.get("body") or str(event.get("payload"))[:300],
                 "payload": event.get("payload") or {},

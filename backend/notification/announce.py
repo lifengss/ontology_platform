@@ -79,6 +79,7 @@ def announce_breaking_release(project_id: str, changeset: dict,
         return publish_event({
             "event_type": "breaking_release",
             "recipients": recipients,
+            "sender": "系统",
             "title": f"不兼容版本发布：{ontology.get('name')} {new_version}",
             "body": body,
             "severity": "critical",

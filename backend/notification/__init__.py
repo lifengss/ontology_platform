@@ -79,6 +79,7 @@ def publish_event(event: dict) -> str:
         "recipients": recipients,
         "payload": payload,
         "severity": severity,
+        "sender": str(event.get("sender") or "").strip(),  # 2026-12-19：发件人（触发人用户名，系统事件为空）
         "title": str(event.get("title") or payload.get("title") or etype),
         "body": str(event.get("body") or payload.get("body") or ""),
         "created_at": now,
@@ -168,6 +169,7 @@ def list_inbox(user_id: str, *, unread_only: bool = False,
             "body": rec.get("body"),
             "payload": rec.get("payload"),
             "severity": rec.get("severity"),
+            "sender": rec.get("sender", ""),  # 历史记录无此字段 → 空串
             "created_at": rec.get("created_at"),
             "read": user_id in reads,
             "read_at": reads.get(user_id),
