@@ -36,6 +36,28 @@ foreach ($f in @("fuseki-server.jar", "fuseki-server.bat", "fuseki-server", "LIC
 }
 # Postgres：白名单——只拷 bin/lib/share（排除 data/pgAdmin/doc/include/symbols/StackBuilder）
 foreach ($d in @("bin", "lib", "share")) { RoboCopy (Join-Path $root "deps\pgsql\$d") (Join-Path $payload "deps\pgsql\$d") $null $null }
+# Postgres VC++ 运行库（构建期硬门禁，2026-12-21 加固）：
+# EDB postgres.exe 依赖 vcruntime140/_1/msvcp140，部分用户机器 System32 无这些 DLL
+# → postgres 报 0xC0000135(DLL_NOT_FOUND)/0xC0000142(DLL_INIT_FAILED) 起不来。
+# 从捆绑 JDK zip 抽取同款运行库预置进 payload deps\pgsql/bin——payload 自足，
+# 目标机即使系统缺 VC++ 运行库也开箱可用。zip 内缺条目 = 构建失败。
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+$pgDllDst = Join-Path $payload "deps\pgsql\bin"
+New-Item -ItemType Directory -Force -Path $pgDllDst | Out-Null
+$jdkZipForDll = Join-Path $root "deps\jdk21.zip"
+if (-not (Test-Path $jdkZipForDll)) { throw "缺少捆绑 JDK zip：$jdkZipForDll" }
+$zForDll = [System.IO.Compression.ZipFile]::OpenRead($jdkZipForDll)
+try {
+    foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")) {
+        # JDK zip 内路径形如 jdk-21.x/bin/<dll>（分隔符随打包工具为 / 或 \）；取最短匹配
+        $e = $zForDll.Entries | Where-Object { $_.Name -eq $dll -and ($_.FullName -like "*/bin/*" -or $_.FullName -like "*\bin\*") } | Sort-Object { $_.FullName.Length } | Select-Object -First 1
+        if (-not $e) { throw "捆绑 JDK zip 缺少 $dll（Postgres VC++ 运行库必需）" }
+        $dst = Join-Path $pgDllDst $dll
+        [System.IO.Compression.ZipFileExtensions]::ExtractToFile($e, $dst, $true)
+        if ((Get-Item $dst).Length -le 0) { throw "$dll 解出 0 字节（捆绑 JDK zip 损坏？）" }
+    }
+} finally { $zForDll.Dispose() }
+Write-Host "Postgres VC++ 运行库已预置 deps\pgsql\bin（vcruntime140 / vcruntime140_1 / msvcp140，源自捆绑 JDK zip）"
 # JDK 与 Neo4j：直接带发行 zip（安装期按需解压）
 Copy-Item (Join-Path $root "deps\jdk21.zip") (Join-Path $payload "runtime\")
 Copy-Item (Join-Path $root "deps\neo4j-community-2026.09.0-windows.zip") (Join-Path $payload "runtime\")

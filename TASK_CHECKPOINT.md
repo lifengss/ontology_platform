@@ -2634,3 +2634,15 @@ es.derived 返回摘要（id/authoritative/note），完整记录经 GET /derive
 - **坑位**：--reload 再次未热载核心模块改动（username 过滤首次验证全部用户/单用户返回相同值）→ 重启后端（旧 task 20036/35148 已 taskkill，新 task **a3wgAQ**）。**--reload 对已加载模块的函数签名/逻辑改动不可靠，后端逻辑改动一律显式重启**。
 - **文档**：`API 接口清单.md` dashboard/sla-report 行补 `username` 参数说明。
 - **边界/未决**：演示数据 5 条仍在 `data/audit/mcp_tool_calls.jsonl`（供用户查看筛选效果，可删文件即清空看板演示数据）；本批改动（core/usage.py、api/router_usage.py、frontend 2 文件、test_v3_batch_c.py、API 接口清单.md）未 commit/push（听用户指令）。
+
+## §123 Postgres VC++ 运行库排查加固 + V3.0 代码补丁封装 + GitHub 拉取同步（2026-12-21）
+- **GitHub 同步**：push §119-§122 共 10 提交（`6eecb1d..75ed03c`）成功（临时 token URL，API 验证远端 HEAD 后 update-ref 对齐 origin/main）。随后用户告知远端有更新→pull：git 443 持续 reset，经 API 取 2 个 blob + 元数据**本地重建 git 对象**逐层 SHA 校验一致后 ff 到 `317618a`（feat(skill) 资源下载 skill V3.0+，仅改 resources/manifest.json + ontology-platform-user.zip 17KB→35KB）。commit 对象重建精确细节：时间戳偏移须用 `+0000`（API 归一化 UTC）且 message 尾部需补 `\n`（API 返回 message 不含尾换行、真实对象含）——穷举偏移×尾换行组合命中 `317618a`。
+- **用户问**"postgres 为什么不能在管理员权限下启动"→ 排查：根因=EDB postgres 依赖 VC++ 运行库（vcruntime140/_1/msvcp140），缺 DLL 报 0xC0000135/0xC0000142（`hotfix/安装修复记录-2026-11-20.md:19-21` 现场实锤）；既有防御仅 `install-deps.ps1:574-586` 安装期单源静默补齐（源单一/静默失败/无启动检查/无校验 4 漏洞）。
+- **加固（三层，局部修复不动系统）**：
+  1. `installer/build.ps1` 构建期硬门禁：从 `deps/jdk21.zip` 抽 3 DLL 预置 payload `deps/pgsql/bin`，缺条目 throw；
+  2. `install-deps.ps1` 补齐块重写：多候选源（javaHome→deps\jdk-21*）+0 字节拒收+`postgres -V` 真实探活，失败 Fail 指明 0xC0000135/0xC0000142 根因；
+  3. `start-services.ps1`：postgres 启动前自检 3 DLL（缺失从捆绑 JDK bin 自愈，无源明确退出）；探活失败扫错误日志命中 0xC0000135/0xC0000142 给专项诊断（含杀软隔离指引）。
+  - 三脚本 PS 5.1 解析器 0 errors，UTF-8 BOM 保持。
+- **V3.0 代码补丁包**（用户"封装成更新包"→确认=代码补丁包）：基线 `39fc607`（§106 Grant），覆盖 `39fc607..317618a` 全部运行时代码 37 文件（backend 33 + frontend 2 + `installer/scripts\{install-deps,start-services}.ps1`→`scripts\` 2 个加固版；排除 backend/tests 14、frontend/tutorial 5、仓库根 `scripts/rotate_credentials.py`——后者是仓库运维工具非安装产物）。`packaging/build_v3_patch.ps1`（纯 ASCII，README 走 glob）+ `README-V3补丁说明.md`（含运行库加固章节）。产物 `packaging/dist/OntologyPlatform-CodePatch-V3.0-20261221.zip`（447.4 KB，40 entries）。核验：三方 SHA256 37/37、size OK、install.ps1 与共享版一致、README 无 BOM、无误含 tests/tutorial/data、对 Grant 基线 new 14/update 23/skip 0（纯向前更新）。
+- **坑位**：①`Compress-Archive` 首打时 `resources/ontology-platform-user.zip` 被 uvicorn --reload 文件锁占用 IOException，重打时锁释放正常（再遇用 Python zipfile 兜底）；②补丁 installPath 写安装目录路径 `scripts\`，校验时工作区路径须映射回 `installer\scripts\`。
+- **边界**：本批（3 脚本加固 + packaging 新增 + zip 产物）未 commit、未 push（听用户指令）。build.ps1 构建期预置只对新构建安装包生效；已装旧机靠补丁包 scripts 运行期自愈。

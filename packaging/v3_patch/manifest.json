@@ -1,0 +1,224 @@
+[
+    {
+        "source":  "backend\\api\\auth_middleware.py",
+        "installPath":  "backend\\api\\auth_middleware.py",
+        "sha256":  "643C8BF916C204C75BE1C7DA09D4E1A67B4907F6BF62E88BCB04B72F9F44F0C7",
+        "size":  5006
+    },
+    {
+        "source":  "backend\\api\\router_audit_mcp.py",
+        "installPath":  "backend\\api\\router_audit_mcp.py",
+        "sha256":  "70123297DDE9E33225027053ED750A675D63A611098A95D79ACE46193CB80D15",
+        "size":  8868
+    },
+    {
+        "source":  "backend\\api\\router_auth.py",
+        "installPath":  "backend\\api\\router_auth.py",
+        "sha256":  "E2E488B8D364CE999EB6165F2972104DB68DB9B414E8E5CC078756594D733C20",
+        "size":  16045
+    },
+    {
+        "source":  "backend\\api\\router_changesets.py",
+        "installPath":  "backend\\api\\router_changesets.py",
+        "sha256":  "F61D71E6DFC0A45C4E2918D1239FFFE61FDA5AB52BB531DDEA022BCE1EB2AE53",
+        "size":  39001
+    },
+    {
+        "source":  "backend\\api\\router_ingest.py",
+        "installPath":  "backend\\api\\router_ingest.py",
+        "sha256":  "691C995F8ABC6C720CB8652952249A4F9B7B576ED2BDDEAC7DE76372FEC351B2",
+        "size":  85392
+    },
+    {
+        "source":  "backend\\api\\router_notifications.py",
+        "installPath":  "backend\\api\\router_notifications.py",
+        "sha256":  "9799117D88BE7A4EF75100EE950282BF3041F4D12AE435BC9C6E3182B690F919",
+        "size":  2665
+    },
+    {
+        "source":  "backend\\api\\router_ontologies.py",
+        "installPath":  "backend\\api\\router_ontologies.py",
+        "sha256":  "9040A8AD1EADF193C85B903DD9BCA6237B5C83A431E1F5603DAA0CFB22270A72",
+        "size":  108587
+    },
+    {
+        "source":  "backend\\api\\router_projects.py",
+        "installPath":  "backend\\api\\router_projects.py",
+        "sha256":  "7EC4453DEDA81F858235E2E6F72B7FB38ECA33D39F91FF56E45D98CC78F23F54",
+        "size":  24236
+    },
+    {
+        "source":  "backend\\api\\router_system.py",
+        "installPath":  "backend\\api\\router_system.py",
+        "sha256":  "1C8950091B39DD6365EB9FC7B0BCB6C7DBA2D9AF8258D867FF1D771763C02FC9",
+        "size":  8187
+    },
+    {
+        "source":  "backend\\api\\router_usage.py",
+        "installPath":  "backend\\api\\router_usage.py",
+        "sha256":  "106898494994EEC30D5B9DE9713D4292C94A913AC935D743117F9BB2A66BCC37",
+        "size":  3357
+    },
+    {
+        "source":  "backend\\api\\router_v3c.py",
+        "installPath":  "backend\\api\\router_v3c.py",
+        "sha256":  "630EF5805478761F1ED71BB99C27320EE5BF8C7408A38BAE52521DD61ADFC651",
+        "size":  10040
+    },
+    {
+        "source":  "backend\\api\\router_v3d.py",
+        "installPath":  "backend\\api\\router_v3d.py",
+        "sha256":  "33579669C38E5B53062C70B145C259EE7114592439BBC04973B933BADCA8D9DD",
+        "size":  7845
+    },
+    {
+        "source":  "backend\\config.py",
+        "installPath":  "backend\\config.py",
+        "sha256":  "395F42B001218DEC8F2C903D399A569BB3ABE8872C441ECF4BF96E80798043EF",
+        "size":  8411
+    },
+    {
+        "source":  "backend\\main.py",
+        "installPath":  "backend\\main.py",
+        "sha256":  "596E0B3BCF3CCA85E324CE55C99B00E0D3228D5E61C77928847B0909A3C00566",
+        "size":  16859
+    },
+    {
+        "source":  "backend\\mcp_stdio_bridge.py",
+        "installPath":  "backend\\mcp_stdio_bridge.py",
+        "sha256":  "FDA4CD65FD7B4FE6A78184769DD2AA80BA135C6A9E3B08D4225BEB019DA429C5",
+        "size":  10552
+    },
+    {
+        "source":  "backend\\mcp_user_token.py",
+        "installPath":  "backend\\mcp_user_token.py",
+        "sha256":  "F4AB254A7F3DDA555957A584246E90A452CE93CFA89511119C8AA0A5E5901FE5",
+        "size":  6551
+    },
+    {
+        "source":  "backend\\auth\\__init__.py",
+        "installPath":  "backend\\auth\\__init__.py",
+        "sha256":  "FEADAB1D1AD0110EB0B16DA335CD9812C0BE06DCC777B242BF0CF30F8BCEAAC3",
+        "size":  36455
+    },
+    {
+        "source":  "backend\\core\\edit_policy.py",
+        "installPath":  "backend\\core\\edit_policy.py",
+        "sha256":  "A8EB6B91BBB7CE9C1F2B7DDED685729BF2532505BA569B0E6C26FD1D2BF74B85",
+        "size":  2879
+    },
+    {
+        "source":  "backend\\core\\impact.py",
+        "installPath":  "backend\\core\\impact.py",
+        "sha256":  "19AD2EBB0944E395CF795B9936DABE1E43B71F8D3BFB5071E881F0E6AF5EE1A1",
+        "size":  5559
+    },
+    {
+        "source":  "backend\\core\\ratelimit.py",
+        "installPath":  "backend\\core\\ratelimit.py",
+        "sha256":  "22A9C9C84C1D69C975EB8E76219548ED51F17726AB3142EF69643DFC701B2BC0",
+        "size":  3349
+    },
+    {
+        "source":  "backend\\core\\trace.py",
+        "installPath":  "backend\\core\\trace.py",
+        "sha256":  "8C4E6AC558BF4692CE84833EDDEA021658EAAD3757474843F2A5ED7417F5EB88",
+        "size":  20362
+    },
+    {
+        "source":  "backend\\core\\usage.py",
+        "installPath":  "backend\\core\\usage.py",
+        "sha256":  "C1595CBD005C85021FBA28295E49E67E8390F1A043FFA7DE6EFF52ADF2493F34",
+        "size":  6693
+    },
+    {
+        "source":  "backend\\mcp_server\\__init__.py",
+        "installPath":  "backend\\mcp_server\\__init__.py",
+        "sha256":  "CB303DD7210462AA4E90D5F1ACD881305C9D2BB062A392B54EAF39E867C69094",
+        "size":  160356
+    },
+    {
+        "source":  "backend\\notification\\__init__.py",
+        "installPath":  "backend\\notification\\__init__.py",
+        "sha256":  "4B2129F2853BAAC711BA01BD5781CF5E1E22BCE9593B6BD66CA90471F95E0FF5",
+        "size":  7870
+    },
+    {
+        "source":  "backend\\notification\\alerts.py",
+        "installPath":  "backend\\notification\\alerts.py",
+        "sha256":  "EE82A497DE18118BCAEC94FFBFE1B382886D9F67AD20E58E94AECCAA4670BDDA",
+        "size":  5717
+    },
+    {
+        "source":  "backend\\notification\\announce.py",
+        "installPath":  "backend\\notification\\announce.py",
+        "sha256":  "D16939712FDCFE0301AF0CE145E8FCEA6D11E90018D62AFCF904C3774E1A6203",
+        "size":  4330
+    },
+    {
+        "source":  "backend\\notification\\email_sender.py",
+        "installPath":  "backend\\notification\\email_sender.py",
+        "sha256":  "68FB6DBD27BB4B4282B6D3E388AB05E79ED9E5773074B8DA87CCD34DC3C650A2",
+        "size":  5957
+    },
+    {
+        "source":  "backend\\resources\\manifest.json",
+        "installPath":  "backend\\resources\\manifest.json",
+        "sha256":  "3DED597214271CD09C1F09F6BF28C62A2B2085F1F9228D462A9B0DB2D740F300",
+        "size":  1435
+    },
+    {
+        "source":  "backend\\resources\\ontology-platform-user.zip",
+        "installPath":  "backend\\resources\\ontology-platform-user.zip",
+        "sha256":  "9C5E2006D73939AD19717CB7380CC497AE2E353093C4A38B55C64707E3AC0BA0",
+        "size":  35374
+    },
+    {
+        "source":  "backend\\schemas\\auth.py",
+        "installPath":  "backend\\schemas\\auth.py",
+        "sha256":  "AB6DBC0D701104F383B5F4F9306895D838C0C8E09C6FFA4267816A4054D2C68C",
+        "size":  2997
+    },
+    {
+        "source":  "backend\\schemas\\changesets.py",
+        "installPath":  "backend\\schemas\\changesets.py",
+        "sha256":  "021D61197272552ADF608991109C3B7B8D34EE4121F4102196B15F994E09A3B7",
+        "size":  1584
+    },
+    {
+        "source":  "backend\\schemas\\ontology.py",
+        "installPath":  "backend\\schemas\\ontology.py",
+        "sha256":  "64E65325FB231DE961AF48CC92750E810DBBB3DC91E7964E1EB38E0ECF49F279",
+        "size":  7099
+    },
+    {
+        "source":  "backend\\schemas\\project.py",
+        "installPath":  "backend\\schemas\\project.py",
+        "sha256":  "E4A9F24948B43B6A5B306F3D41D6CCE57BE69D0759152E473D00282AA09C42A6",
+        "size":  3370
+    },
+    {
+        "source":  "frontend\\app.js",
+        "installPath":  "frontend\\app.js",
+        "sha256":  "5451C314167878CDE7D9C6895551F485FFCE9CBDCC402A1C17E138D3F070C1A8",
+        "size":  581793
+    },
+    {
+        "source":  "frontend\\index.html",
+        "installPath":  "frontend\\index.html",
+        "sha256":  "F2F9FAAF954FA3BC6E6026D1CDCADFCB8DB98EA2A9D0B4747AFD8BD34DD9E24F",
+        "size":  146766
+    },
+    {
+        "source":  "installer\\scripts\\install-deps.ps1",
+        "installPath":  "scripts\\install-deps.ps1",
+        "sha256":  "D3B0D82AF95C7538A43C846709FA4738B99A7C0761962C61342260C151CD5DFD",
+        "size":  55369
+    },
+    {
+        "source":  "installer\\scripts\\start-services.ps1",
+        "installPath":  "scripts\\start-services.ps1",
+        "sha256":  "080808EFA59BC45B9110385634B680A552E969A71EAA79EC2442E76AE8B5142C",
+        "size":  25596
+    }
+]

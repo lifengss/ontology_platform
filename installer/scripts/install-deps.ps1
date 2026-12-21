@@ -571,19 +571,39 @@ $pgData = Join-Path $pgDataRoot "pgdata"
 $pgBin = Join-Path $pgRoot "bin"
 New-Item -ItemType Directory -Path $pgDataRoot -Force | Out-Null
 if (-not (Test-Path (Join-Path $pgBin "initdb.exe"))) { Fail "缺少捆绑 Postgres：$pgRoot" }
-# 2026-11-20 安装修复记录固化：EDB postgres.exe 依赖 VC++ 运行库（vcruntime140/_1/msvcp140），
-# 部分用户机器 System32 无这些 DLL → postgres -V 报 0xC0000135 起不来。捆绑 JDK 自带同款
-# 运行库 → 缺失时从 jdk-21/bin 补到 pgsql/bin（对 Postgres 目录局部修复，不动系统）。
-if ($javaHome -and (Test-Path (Join-Path $javaHome "bin\vcruntime140.dll"))) {
-    foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")) {
-        $src = Join-Path $javaHome "bin\$dll"
-        $dst = Join-Path $pgBin $dll
-        if ((Test-Path $src) -and (-not (Test-Path $dst))) {
-            Copy-Item $src $dst -Force
-            Log "补齐 Postgres VC++ 运行库：$dll ← jdk-21/bin（机器缺 VC++ 运行库的防御）"
-        }
+# Postgres VC++ 运行库（2026-11-20 记录为基线，2026-12-21 加固为多源+探活硬门禁）：
+# EDB postgres.exe 依赖 vcruntime140/_1/msvcp140，部分机器 System32 无这些 DLL →
+# postgres 报 0xC0000135(DLL_NOT_FOUND)/0xC0000142(DLL_INIT_FAILED) 起不来。
+# 新安装器 payload 已预置这 3 个 DLL（build.ps1 构建期硬门禁）；升级机/旧 payload
+# 可能缺失 → 从多候选源补齐 + postgres -V 真实探活（对 Postgres 目录局部修复，不动系统）。
+$pgDllNames = @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")
+$pgDllSrcCands = @()
+if ($javaHome) { $pgDllSrcCands += (Join-Path $javaHome "bin") }
+$pgDllSrcCands += @(Get-ChildItem (Join-Path $depsDir "jdk-21*") -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName "bin" })
+foreach ($dll in $pgDllNames) {
+    $dst = Join-Path $pgBin $dll
+    if ((Test-Path $dst) -and (Get-Item $dst).Length -gt 0) { continue }
+    $found = $null
+    foreach ($sb in $pgDllSrcCands) {
+        $c = Join-Path $sb $dll
+        if ((Test-Path $c) -and (Get-Item $c).Length -gt 0) { $found = $c; break }
     }
+    if (-not $found) {
+        Fail ("Postgres 缺少 VC++ 运行库 {0} 且无可用补充源（候选: {1}）——postgres 将报 0xC0000135/0xC0000142 无法启动；请重装或应用预置该 DLL 的新补丁包" -f $dll, ($pgDllSrcCands -join '; '))
+    }
+    Copy-Item $found $dst -Force
+    Log ("补齐 Postgres VC++ 运行库：$dll <- " + (Split-Path $found))
 }
+# 探活硬门禁：postgres -V 必须真实可启动（兜住 DLL 损坏/依赖运行库仍缺失的静默失败）
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = "Continue"
+$pgProbe = & (Join-Path $pgBin "postgres.exe") -V 2>&1 | Out-String
+$pgProbeCode = $LASTEXITCODE
+$ErrorActionPreference = $prevEap
+if ($pgProbeCode -ne 0) {
+    Fail ("Postgres 探活失败：postgres -V exit={0}（{1}）。典型根因 0xC0000135/0xC0000142（VC++ 运行库缺失或损坏）——请检查 deps\pgsql\bin 下 vcruntime140.dll/vcruntime140_1.dll/msvcp140.dll 与系统 System32 运行库" -f $pgProbeCode, $pgProbe.Trim())
+}
+Log ("Postgres 探活通过：{0}" -f $pgProbe.Trim())
 $env:PATH = "$pgBin;$env:PATH"
 if (Test-Path (Join-Path $pgData "PG_VERSION")) {
     Log "Postgres 数据目录已初始化，跳过 initdb：$pgData"

@@ -262,6 +262,32 @@ if ($cfg.postgres.user) { $pgUser = $cfg.postgres.user }
 $pgDb = "ont"
 if ($cfg.postgres.dbname) { $pgDb = $cfg.postgres.dbname }
 if (-not (Test-Path (Join-Path $pgData "PG_VERSION"))) { Write-Host "Postgres 数据目录未初始化，请先运行安装" -ForegroundColor Red; exit 1 }
+# Postgres VC++ 运行库自检+自愈（2026-12-21 加固）：EDB postgres 依赖
+# vcruntime140/_1/msvcp140，安装后 DLL 可能被杀软隔离/误删 → postgres 报
+# 0xC0000135/0xC0000142 起不来。启动前校验，缺失/0字节则从捆绑 JDK bin 自愈。
+$pgDllSrcCands = @()
+if ($cfg.java.home) { $pgDllSrcCands += (Join-Path ($cfg.java.home -replace '/', '\') "bin") }
+$pgDllSrcCands += @(Get-ChildItem (Join-Path $InstallDir "deps\jdk-21*") -Directory -ErrorAction SilentlyContinue | ForEach-Object { Join-Path $_.FullName "bin" })
+$pgDllMissing = @()
+foreach ($dll in @("vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll")) {
+    $dst = Join-Path $pgBin $dll
+    if ((Test-Path $dst) -and (Get-Item $dst).Length -gt 0) { continue }
+    $found = $null
+    foreach ($sb in $pgDllSrcCands) {
+        $c = Join-Path $sb $dll
+        if ((Test-Path $c) -and (Get-Item $c).Length -gt 0) { $found = $c; break }
+    }
+    if ($found) {
+        Copy-Item $found $dst -Force
+        Write-Host ("  Postgres 运行库自愈：$dll <- " + (Split-Path $found)) -ForegroundColor Yellow
+    } else {
+        $pgDllMissing += $dll
+    }
+}
+if ($pgDllMissing.Count -gt 0) {
+    Write-Host ("Postgres 缺少 VC++ 运行库（{0}）且无可用补充源——postgres 将报 0xC0000135/0xC0000142 无法启动；请重新运行安装或应用预置运行库的补丁包。" -f ($pgDllMissing -join ', ')) -ForegroundColor Red
+    exit 1
+}
 # Postgres 启动策略（EDB 版 postgres 拒绝在高完整性令牌下运行）：
 #   - 非提升态（双击 bat 的常态）：直接启动 postgres.exe
 #   - 提升态（右键"以管理员身份运行"）：经一次性计划任务以 LIMITED（中完整性）身份运行
@@ -315,6 +341,13 @@ if ($isElevated) {
 # 统一真实探活：两个启动分支都只负责拉起进程，是否可用由 SELECT 1 判定。
 # 90s 上限覆盖 crash recovery；端口在监听但查询被拒时不会误判为就绪。
 if (-not (Wait-PostgresReady $pgBin $P.postgres $pgUser $pgErrLog 90)) {
+    # 启动失败专项诊断（2026-12-21）：扫错误日志识别运行库类失败，给出可操作指引
+    if (Test-Path $pgErrLog) {
+        $pgTail = (Get-Content $pgErrLog -Tail 20 -ErrorAction SilentlyContinue) -join "`n"
+        if ($pgTail -match "0xC0000135|0xC0000142") {
+            Write-Host "  诊断：错误日志含 0xC0000135/0xC0000142（VC++ 运行库缺失/损坏）。请检查 $pgBin 下 vcruntime140.dll / vcruntime140_1.dll / msvcp140.dll 是否存在且非 0 字节（可能被杀毒软件隔离）。" -ForegroundColor Red
+        }
+    }
     if ($createdOk) { & schtasks.exe /Delete /F /TN $tn 2>&1 | Out-Null }
     Write-Host "Postgres 未通过真实探活，平台启动中止（详见 $pgLogDir\ 与 $pgErrLog）" -ForegroundColor Red; exit 1
 }
