@@ -1394,7 +1394,10 @@ async function issueMcpToken() {
     });
     const d = j.data || {};
     $('mcpTokIssued').classList.remove('hidden');
-    $('mcpTokPlain').textContent = d.token || '';
+    $('mcpTokPlain').innerHTML = esc(d.token || '') + (d.token ? copyIcon(d.token, 'MCP token（完整值）') : '');
+    // V3.0 主通道：用户级 token 明文暂存内存（不落 localStorage），MCP 接入页的
+    // 配置片段生成器优先嵌入它；页面刷新后失效需重新签发
+    state.mcpUserTokenPlain = d.token || null;
     toast('已签发——请立即复制明文（仅此一次）', 'warn', 8000);
     loadMcpTokens();
   } catch (e) {
@@ -4484,7 +4487,7 @@ function renderInstanceList() {
     }
     return;
   }
-  el.innerHTML = list.map(inst => _instanceRowHtml(inst, false)).join('');
+  el.innerHTML = _instanceTableHtml(list, false);
 }
 
 // 全部实例 tab：全局列表 + 关键字搜索 + 对象类型过滤
@@ -4518,24 +4521,124 @@ function renderAllInstanceList() {
       : '当前本体暂无已入库实例，先到「导入与审核」页上传数据。') + '</div>';
     return;
   }
-  el.innerHTML = list.map(inst => _instanceRowHtml(inst, true)).join('');
+  el.innerHTML = _instanceTableHtml(list, true);
 }
 
-// 实例行（对象视图 / 全部实例共用）；global 模式下额外显示对象类型，避免混淆
-function _instanceRowHtml(inst, global) {
-  const data = inst.instance || inst.props || inst;
-  const preview = Object.entries(data)
-    .filter(([k]) => !String(k).startsWith('_'))
-    .slice(0, 5)
-    .map(([k, v]) => esc(k) + '=' + esc(typeof v === 'object' ? JSON.stringify(v) : v))
-    .join('　');
-  const active = state.selectedInstance?.id === inst.id ? 'border-amber-500/60 bg-slate-800/60' : 'border-slate-700/50 hover:border-slate-600';
-  const fedBadge = inst.content_mode === 'federated'
-    ? ' <span class="badge" style="background:#312e81;color:#a5b4fc" title="源连接型实例：内容值实时回源，不落本地">联邦</span>' : '';
-  return '<div class="p-2 rounded-lg border ' + active + ' cursor-pointer" onclick="selectInstance(' + JSON.stringify(inst).replace(/"/g, '&quot;') + ')">' +
-    '<div class="flex justify-between items-center"><span class="text-sm font-medium">' + esc(data.name || data.title || inst.id || inst.node_id || '') + fedBadge + (global ? ' <span class="badge">' + esc(inst.object_type || '') + '</span>' : '') + '</span>' +
-    '<span class="text-xs text-slate-500">' + esc((inst.id || inst.node_id || '').slice(0, 16)) + '</span></div>' +
-    '<div class="text-xs text-slate-400 mt-1 truncate">' + preview + '</div></div>';
+// ---- 实例列表表格化（对象视图 / 全部实例 tab 共用） ----
+// 列 = 对象属性（本体 schema 驱动）+ 数据血缘 + 内容开放 + 入库时间；行 = 每条实例的值。
+// 固定窗口高约 10 行，超出在窗口内滚动查看（表头吸顶）；点行进详情弹层。
+// 行数据挂在 _instanceTableRows，onclick 按下标取（避免整包 JSON 塞进 HTML 属性）。
+let _instanceTableRows = [];
+const INSTANCE_TABLE_WINDOW_ROWS = 10;   // 固定窗口行数
+const INSTANCE_TABLE_MAX_UNION_ATTRS = 8; // 跨对象并集模式的属性列上限（防列爆炸）
+
+function _instanceObjDefOf(inst) {
+  const ont = state.ontologies.find(o => o.id === inst.ontology_id) || {};
+  return (ont.objects || []).find(o => o.id === inst.object_type) || {};
+}
+
+// HTML 属性值转义（esc 之外再处理引号：实例属性值/批次 id 等用户数据可能含 ' 或 "）
+function _qa(s) {
+  return esc(s).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+// 属性值纯文本（title 用）与单元格 HTML（空值淡化显示 —）
+function _attrCellText(v) {
+  if (v === undefined || v === null) return '';
+  return typeof v === 'object' ? JSON.stringify(v) : String(v);
+}
+function _attrCellHtml(v) {
+  const s = _attrCellText(v);
+  return s === '' ? '<span class="text-slate-600">—</span>' : esc(s);
+}
+
+// 血缘列：渠道 · 导入批次 · 源连接（列表行为轻量标注，六要素细粒度血缘在详情弹层看）
+function _lineageCellHtml(inst) {
+  const parts = [];
+  const ch = { upload: '上传', external_mcp: 'MCP', cdc: 'CDC' }[inst.channel] || inst.channel;
+  if (ch) parts.push(esc(ch));
+  if (inst.content_mode === 'federated') parts.push('<span class="text-indigo-300">⛓联邦</span>');
+  if (inst.candidate_id) parts.push('<span title="导入批次: ' + _qa(inst.candidate_id) + '">批次…' + esc(String(inst.candidate_id).slice(-6)) + '</span>');
+  const src = (inst.instance && inst.instance._source) || {};
+  if (src.connection_id) parts.push('<span title="源连接: ' + _qa(src.connection_id) + '">源:' + esc(String(src.connection_id).slice(0, 12)) + '</span>');
+  else if (inst.source && inst.source.kind) parts.push('<span title="来源: ' + _qa(inst.source.kind) + '">' + esc(inst.source.kind) + '</span>');
+  return parts.length ? parts.join(' · ') : '<span class="text-slate-600">—</span>';
+}
+
+// 开放列：🔒受限 / 联邦回源 / 私有（仅上传者）/ 开放 n用户·m部门；悬浮看明细
+function _openCellHtml(inst) {
+  if (inst.content_restricted) return '<span class="text-amber-400" title="上传型实例内容未对你的账号开放，仅可见元数据">🔒 受限</span>';
+  if (inst.content_mode === 'federated') return '<span class="text-slate-600">—</span>';
+  if (!inst.uploaded_by) return '<span class="text-slate-600">—</span>';
+  const co = inst.content_open || {};
+  const nu = (co.users || []).length, nd = (co.departments || []).length;
+  const detail = '上传者: ' + (inst.uploaded_by || '-') + ' · 开放用户 [' + (co.users || []).join(', ') + '] 部门 [' + (co.departments || []).join(', ') + ']';
+  if (!nu && !nd) return '<span class="text-slate-500" title="' + _qa(detail) + '">私有</span>';
+  return '<span title="' + _qa(detail) + '">开放 ' + nu + ' 用户' + (nd ? ' · ' + nd + ' 部门' : '') + '</span>';
+}
+
+function _instanceTableHtml(list, global) {
+  _instanceTableRows = list;
+  // 列定义：选定单一对象 → 用其 schema 属性列（完整）；跨对象 → 属性并集（截断防爆炸）
+  let fixedObj = null;
+  if (global) {
+    if (state.allInstanceObjectFilter) {
+      const ont = state.ontologies.find(o => o.id === $('ingestOntology').value) || {};
+      fixedObj = (ont.objects || []).find(o => o.id === state.allInstanceObjectFilter) || null;
+    }
+  } else {
+    fixedObj = state.selectedIngestObject || null;
+  }
+  let attrs = [], unionTruncated = false;
+  if (fixedObj) {
+    attrs = (fixedObj.attributes || []).slice();
+  } else {
+    const seen = {};
+    attrs = [];
+    for (const it of list) {
+      for (const a of (_instanceObjDefOf(it).attributes || [])) {
+        if (!seen[a.id]) { seen[a.id] = 1; attrs.push(a); }
+      }
+    }
+    if (attrs.length > INSTANCE_TABLE_MAX_UNION_ATTRS) {
+      attrs = attrs.slice(0, INSTANCE_TABLE_MAX_UNION_ATTRS);
+      unionTruncated = true;
+    }
+  }
+  const th = 'border border-slate-700 px-2 py-1.5 text-left font-medium text-slate-400 whitespace-nowrap';
+  const thead = '<thead class="sticky top-0 z-10"><tr>'
+    + (global ? '<th class="' + th + ' bg-slate-900">对象</th>' : '')
+    + attrs.map(a => '<th class="' + th + ' bg-slate-900" title="' + _qa(a.id) + (a.required ? ' · 必填' : '') + '">'
+        + esc(a.name || a.id) + (a.required ? '<span class="text-rose-400">*</span>' : '') + '</th>').join('')
+    + (unionTruncated ? '<th class="' + th + ' bg-slate-900" title="跨对象属性并集仅展示前 ' + INSTANCE_TABLE_MAX_UNION_ATTRS + ' 列，选定单个对象可看全">…</th>' : '')
+    + '<th class="' + th + ' bg-slate-900" title="数据血缘：渠道 · 导入批次 · 源连接（六要素血缘见详情弹层）">血缘</th>'
+    + '<th class="' + th + ' bg-slate-900" title="内容开放（上传型默认仅上传者可读）">开放</th>'
+    + '<th class="' + th + ' bg-slate-900">入库时间</th>'
+    + '</tr></thead>';
+  const td = 'border border-slate-700/60 px-2 py-1.5 align-top';
+  const rows = list.map((inst, i) => {
+    const data = inst.instance || inst.props || inst;
+    const sel = state.selectedInstance && state.selectedInstance.id === inst.id;
+    const fedBadge = inst.content_mode === 'federated' ? ' <span class="badge" style="background:#312e81;color:#a5b4fc">联邦</span>' : '';
+    return '<tr class="cursor-pointer ' + (sel ? 'bg-slate-800/60' : 'hover:bg-slate-800/40') +
+        '" onclick="selectInstance(_instanceTableRows[' + i + '])">'
+      + (global ? '<td class="' + td + ' whitespace-nowrap"><span class="badge">' + esc(inst.object_type || '') + '</span></td>' : '')
+      + attrs.map(a => {
+          const full = _attrCellText(data[a.id]);
+          return '<td class="' + td + ' max-w-[220px] truncate" title="' + _qa(full) + '">' + _attrCellHtml(data[a.id]) + '</td>';
+        }).join('')
+      + (unionTruncated ? '<td class="' + td + ' text-slate-600">…</td>' : '')
+      + '<td class="' + td + ' whitespace-nowrap text-slate-400">' + _lineageCellHtml(inst) + '</td>'
+      + '<td class="' + td + ' whitespace-nowrap text-slate-400">' + _openCellHtml(inst) + '</td>'
+      + '<td class="' + td + ' whitespace-nowrap text-slate-400">' + (inst.imported_at ? esc(String(inst.imported_at).slice(0, 16).replace('T', ' ')) : '<span class="text-slate-600">—</span>') + '</td>'
+      + '</tr>';
+  }).join('');
+  const winH = INSTANCE_TABLE_WINDOW_ROWS * 34;
+  return '<div class="overflow-auto rounded-lg border border-slate-700/50" style="max-height:' + winH + 'px">'
+    + '<table class="w-full text-xs border-collapse">' + thead + '<tbody>' + rows + '</tbody></table></div>'
+    + (list.length > INSTANCE_TABLE_WINDOW_ROWS
+        ? '<div class="text-[11px] text-slate-500 mt-1">窗口内显示前 ' + INSTANCE_TABLE_WINDOW_ROWS + ' 条，共 ' + list.length + ' 条 —— 在窗口内滚动查看其余实例</div>'
+        : '');
 }
 
 // 实例详情弹层：懒创建一次，供左树节点 / 对象视图列表 / 全部实例列表三处入口共用。
@@ -4855,6 +4958,7 @@ async function saveContentOpen(revoke) {
     const idx = (state.instances || []).findIndex(x => x.id === inst.id);
     if (idx >= 0) state.instances[idx] = fresh;
     renderInstanceDetail(fresh);
+    renderInstanceList(); renderAllInstanceList(); // 表格"开放"列同步
   } catch (e) {
     const d = e.details || {};
     const extra = (d.out_of_cap_users?.length || d.invalid_users?.length)
@@ -5397,7 +5501,14 @@ function renderMcpServerConfig() {
   const projectId = project.id || '<project_id>';
   const url = mcpBaseUrl() + '/mcp/' + projectId;
   const serverName = (project.name || 'ontology').replace(/[^A-Za-z0-9_\u4e00-\u9fa5-]/g, '').slice(0, 24) || 'ontology';
-  const token = (mcpToken && mcpToken.token) || '<在上方生成接入 token 后自动填入>';
+  // token 来源优先级（V3.0：主凭证=用户级 mcp_ut_，项目 token 为 legacy 过渡通道）：
+  // ① 设置页刚签发的用户级 token 明文（state.mcpUserTokenPlain，仅内存）
+  // ② 本页刚生成/轮换的项目 token 明文（mcpToken.plain）
+  // ③ 都没有 → 占位符（GET 查询只有脱敏值，嵌入掩码复制出去无法使用）
+  const userPlain = state.mcpUserTokenPlain || null;
+  const projPlain = (mcpToken && mcpToken.plain && mcpToken.token) ? mcpToken.token : null;
+  const hasPlain = !!(userPlain || projPlain);
+  const token = userPlain || projPlain || '<生成接入token后自动填入：完整值仅在生成/签发时显示一次>';
   const cfg = { type: 'streamableHttp', url, headers: { Authorization: 'Bearer ' + token } };
   const text = JSON.stringify({ mcpServers: { [serverName]: cfg } }, null, 2);
   pre.textContent = text;
@@ -5408,21 +5519,29 @@ function renderMcpServerConfig() {
     const meta = (mcpList && mcpList.meta) || {};
     if (!meta.server_published) {
       hint.textContent = '当前项目尚未发布本体，端点 ' + url + ' 暂不可用（连接返回 404 NOT_PUBLISHED）——先在上方清单发布任一本体即可生效，本配置无需改动。';
-    } else if (!(mcpToken && mcpToken.configured)) {
-      hint.textContent = '端点已在线（已发布 ' + (meta.published_count || 0) + ' 个本体），但接入 token 未生成——先在上方生成 token，本配置会自动带上。';
+    } else if (userPlain) {
+      hint.textContent = '端点在线（已发布 ' + (meta.published_count || 0) + ' 个本体），配置已嵌入你的用户级 token（mcp_ut_，V3.0 主通道）——请尽快复制，页面刷新后需到「设置 → MCP Token」重新签发。';
+    } else if (projPlain) {
+      hint.textContent = '端点在线（已发布 ' + (meta.published_count || 0) + ' 个本体），配置已嵌入本项目共享 token（legacy 过渡通道，2027-01-25 迁移截止）——更推荐到「设置 → MCP Token」签发用户级 token（mcp_ut_，长期有效）。';
+    } else if (mcpToken && mcpToken.configured) {
+      hint.textContent = '端点在线（已发布 ' + (meta.published_count || 0) + ' 个本体），但当前页面只持有脱敏 token——点上方「生成 / 轮换 Token」取得完整值（仅显示一次），或到「设置 → MCP Token」签发用户级 token；下方配置会自动带上明文。';
     } else {
-      hint.textContent = '端点在线：' + url + '（已发布 ' + (meta.published_count || 0) + ' 个本体，token 已内置）';
+      hint.textContent = '端点已在线（已发布 ' + (meta.published_count || 0) + ' 个本体），但接入 token 未生成——点上方生成，或到「设置 → MCP Token」签发用户级 token，本配置会自动带上。';
     }
   }
 }
 
 // ---- MCP 接入 token（P0-2：外部客户端连接鉴权） ----
-let mcpToken = { configured: false, token: null, created_at: null };
+// 安全设计（P0-1/P0-2）：完整 token 仅 POST 生成/轮换的响应里返回一次；GET 查询只给
+// 脱敏值（前 8 位 + 掩码）。plain=true 表示当前内存里持有刚签发的明文（页面刷新即失，
+// 届时只能轮换取新）——只有明文态才允许复制/嵌入配置片段，脱敏值复制出去无法使用。
+let mcpToken = { configured: false, token: null, created_at: null, plain: false };
 
 async function loadMcpToken() {
   try {
     const j = await api('/api/mcp/server/token');
     mcpToken = j.data || { configured: false, token: null, created_at: null };
+    mcpToken.plain = false; // GET 只回脱敏值
     renderMcpTokenLine();
     renderMcpServerConfig();
   } catch (e) { /* 静默：token 区保持原样 */ }
@@ -5436,20 +5555,35 @@ function renderMcpTokenLine() {
   if (!mcpToken.configured) {
     el.innerHTML = '接入 token：<span class="text-amber-400">未生成</span>（未配置 token 时外部客户端连接端点一律 401）' +
       '<button type="button" class="btn secondary text-xs ml-2" onclick="mcpGenToken()">生成 / 轮换 Token</button>';
+    return;
+  }
+  const rotateBtn = '<button type="button" class="btn secondary text-xs ml-2" onclick="mcpGenToken()">生成 / 轮换 Token</button>' +
+    '<button type="button" class="btn secondary text-xs" onclick="mcpRevokeToken()">吊销</button>';
+  if (mcpToken.plain && mcpToken.token) {
+    el.innerHTML = '接入 token（生成于 ' + esc(mcpToken.created_at || '-') + '，<span class="text-amber-400 font-semibold">完整值仅此一次显示，请立即复制</span>）' +
+      '<code class="mx-1 text-amber-300 break-all font-semibold">' + esc(mcpToken.token) + '</code>' + copyIcon(mcpToken.token, 'MCP 接入 token（完整值）') +
+      rotateBtn;
   } else {
     el.innerHTML = '接入 token（生成于 ' + esc(mcpToken.created_at || '-') + '）' +
-      '<code class="mx-1 text-slate-300 break-all">' + esc(mcpToken.token || '') + '</code>' + copyIcon(mcpToken.token || '', 'MCP token') +
-      '<button type="button" class="btn secondary text-xs ml-2" onclick="mcpGenToken()">轮换</button>' +
-      '<button type="button" class="btn secondary text-xs" onclick="mcpRevokeToken()">吊销</button>' +
+      '<code class="mx-1 text-slate-300 break-all">' + esc(mcpToken.token || '') + '</code>' +
+      '<span class="text-slate-500">（已脱敏；完整值仅在生成/轮换时显示一次，遗失请轮换——复制此掩码无法用于接入）</span>' +
+      rotateBtn +
       '<span class="ml-1 text-slate-500">轮换/吊销后旧 token 立即失效，已接入的 AI 平台需同步更新</span>';
   }
 }
 
 async function mcpGenToken() {
   try {
-    await api('/api/mcp/server/token', { method: 'POST', body: '{}' });
-    toast('已生成新 token（旧 token 失效）', 'ok');
-    loadMcpToken();
+    const j = await api('/api/mcp/server/token', { method: 'POST', body: '{}' });
+    const d = j.data || {};
+    // 接住本次响应中的完整明文（P0-2：仅此一次）——供展示/复制/嵌入配置片段；
+    // 不再回读 GET（那只会拿回脱敏值把明文冲掉）
+    mcpToken = { configured: true, token: d.token || null, created_at: d.created_at || null, plain: !!d.token };
+    renderMcpTokenLine();
+    renderMcpServerConfig();
+    toast(d.token
+      ? '已生成新 token（旧 token 立即失效）——完整值仅现在显示，请立即复制保存'
+      : '已生成新 token（旧 token 立即失效）', d.token ? 'warn' : 'ok', 8000);
   } catch (e) { toast('生成 token 失败: ' + e.message, 'err'); }
 }
 
