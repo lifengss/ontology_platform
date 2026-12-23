@@ -773,9 +773,17 @@ def permission_matrix(user: dict[str, Any]) -> dict[str, Any]:
 def is_public_request(method: str, path: str) -> bool:
     if method.upper() == "OPTIONS":
         return True
+    # PUBLIC_EXACT_PATHS：精确命中的端点（登录/登出/健康/静态资源/client-logs）方法与路径
+    # 一致即公开豁免，不区分读/写——这些是明确放行的 TOP 级端点。
     if path in PUBLIC_EXACT_PATHS:
         return True
-    return any(path.startswith(p) for p in PUBLIC_PREFIXES)
+    # PUBLIC_PREFIXES：分支前缀（/tutorial/ /assets/ /frontend/ /api/resources）
+    # 仅「读」方法（GET/HEAD）豁免；写方法（POST/PUT/DELETE/PATCH）一律不豁免——
+    # 否则像 /api/resources 这类公开下载路径的 POST 会被误当公开请求、绕过登录强制。
+    # 读公开、写鉴权（2026-12-23 修复，POST /api/resources 上传须管理员）。
+    if method.upper() in ("GET", "HEAD"):
+        return any(path.startswith(p) for p in PUBLIC_PREFIXES)
+    return False
 
 
 def extract_token(cookie_value: str | None, authorization: str | None) -> str:
@@ -785,6 +793,10 @@ def extract_token(cookie_value: str | None, authorization: str | None) -> str:
 
 
 def required_action(method: str, path: str) -> str:
+    # 资源管理的「写」操作（上传/新增资源）只允许平台 admin；读（列表/下载）仍公开。
+    # 放最前：仅在非 GET/HEAD 时对 /api/resources 提升为 admin 动作，避免误伤公开下载 GET。
+    if method.upper() not in ("GET", "HEAD") and path.rstrip("/").startswith("/api/resources"):
+        return "admin"
     if any(path.startswith(p) for p in AUTH_ADMIN_PREFIXES):
         return "admin"
     if method.upper() in ("GET", "HEAD"):

@@ -1897,7 +1897,10 @@
       <div class="card p-5">
         <div class="flex items-center justify-between gap-3 mb-3 flex-wrap">
           <h2 class="text-base font-semibold">资源下载</h2>
-          <span class="text-xs text-slate-500">下载平台资源（如用户侧 Skill 包），导入到支持 Skill 的外部 AI 平台后，即可按指南更便捷地调用本体平台。</span>
+          <div class="flex items-center gap-2 flex-wrap">
+            <button id="uploadResourceBtn" class="hidden px-3 py-1.5 rounded text-sm bg-[#2f7d32] hover:bg-[#256a28] text-white" onclick="showUploadResourceModal()">上传资源</button>
+            <span class="text-xs text-slate-500">下载平台资源（如用户侧 Skill 包），导入到支持 Skill 的外部 AI 平台后，即可按指南更便捷地调用本体平台。</span>
+          </div>
         </div>
         <div id="resourcesList" class="grid grid-cols-1 md:grid-cols-2 gap-4"></div>
         <div id="resourcesEmpty" class="hidden p-8 text-center text-sm text-slate-500">暂无可用资源</div>

@@ -1,0 +1,14 @@
+[
+    {
+        "source":  "frontend\\app.js",
+        "installPath":  "frontend\\app.js",
+        "sha256":  "E8B9C46584065EFD491AD405FFA056F34C45E9E2AA294480CA2A27BA44DFB387",
+        "size":  591182
+    },
+    {
+        "source":  "frontend\\index.html",
+        "installPath":  "frontend\\index.html",
+        "sha256":  "85157FA955F5748F89A63AD42E11ACB6A1EA09114440BF5308EE5EB3AFEFE6DC",
+        "size":  146674
+    }
+]

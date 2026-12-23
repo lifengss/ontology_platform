@@ -10,6 +10,16 @@
       "updated": "2026-12-21",
       "description": "在「格物 lattice · 企业业务本体平台」上做建模、数据预处理/ETL（Excel/CSV 导入、智能映射、批量审批）、实例 CRUD/MCP 批量 upsert、智能问数、能力调用溯源、跨本体对齐/融合、数据质量/CDC/血缘的完整用户侧操作指南（V3.0+）。覆盖 MCP 16 工具（ontology_query/instance_get/instance_upsert/capability_call/term_lookup/reverse_lookup/knapsack_solve/lineage_get/quality_health/fusion_query/connection_health 等）、用户级 token 三红线鉴权、编排反向暴露。沉淀了 REST+MCP 端点、数据模型、ETL 全流程方法（preview→候选→健康卡→审批→质量验证）与大数据量坑点，附 ETL 流水线与 MCP 客户端脚本。当任务涉及成本核算模型、服务产品成本、维保成本等语义底座场景，也应优先考虑此 skill。",
       "usage": "下载 zip 后导入到支持 Skill 的 AI 平台（如 WorkBuddy），即可获得本平台的建模/数据预处理/ETL/实例修改/问数/能力调用/溯源/对齐融合/质量监控操作指南，更方便地通过 AI 使用本体模型。"
+    },
+    {
+      "id": "ontology-modeling-wizard",
+      "name": "本体建模方案向导 (Skill)",
+      "file": "ontology-modeling-wizard.zip",
+      "type": "skill",
+      "size": 18526,
+      "updated": "2026-12-23",
+      "description": "本体建模方案向导。当用户想针对某一业务领域做本体建模（如市场秩序管理、合规审查、风控、供应链治理）时使用：指导准备流程说明、规则制度、数据清单、历史案件四类材料，按 D1~Dn 决策清单逐题评审（一题一确认），产出《本体构建方案》活文档，最终映射为格物 lattice 平台 MCP 可执行的建模步骤。覆盖「材料引导 → 逐题决策评审 → 活文档生成 → 格物 MCP 建模映射」四阶段工作流。触发词：本体建模、构建本体、建模向导、本体方案、给某业务建模、设计本体、ontology 建模方案。",
+      "usage": "下载 zip 后导入到支持 Skill 的 AI 平台（如 WorkBuddy），即可获得本体建模方案设计向导（含 D1~Dn 决策清单、材料提取方法、方案文档规范与 HTML 模板）。注意：本 skill 覆盖「方案设计」阶段，建模落地阶段依赖「本体平台用户侧操作指南」skill（格物平台 16 个 MCP 工具与三条红线），进入阶段 4 前须确认该 skill 可用。"
     }
   ]
 }

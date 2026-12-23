@@ -1514,6 +1514,9 @@ async function loadResources() {
   const list = $('resourcesList');
   const empty = $('resourcesEmpty');
   if (!list) return;
+  // 上传按钮仅管理员可见（与后端 _require_admin 一致：dev/未启用鉴权不限制）
+  const upBtn = $('uploadResourceBtn');
+  if (upBtn) upBtn.classList.toggle('hidden', !_isAdminUser());
   let items = [];
   try {
     const j = await api('/api/resources', { projectId: null });
@@ -1563,6 +1566,54 @@ async function downloadResource(id) {
     toast('开始下载：' + name, 'ok', 3000);
   } catch (e) {
     toast('下载失败：' + (e.message || e), 'err', 6000);
+  }
+}
+
+// 上传资源弹窗（仅管理员可达；按钮显隐由 _isAdminUser 控制）
+function showUploadResourceModal() {
+  if (!_isAdminUser()) { toast('上传资源需要平台管理员权限', 'err', 4000); return; }
+  const body = ''
+    + '<div class="space-y-3">'
+    + '<div><label class="text-xs text-slate-400">资源包（zip，必填）</label>'
+    + '<input type="file" id="resUploadFile" accept=".zip,application/zip" class="mt-1 w-full text-xs text-slate-300 file:mr-2 file:px-3 file:py-1.5 file:rounded file:border-0 file:bg-slate-700/60 file:text-slate-200 file:text-xs file:font-medium hover:file:bg-slate-600/60"></div>'
+    + '<div><label class="text-xs text-slate-400">资源名称（必填）</label>'
+    + '<input id="resUploadName" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-200" placeholder="如：本体建模方案向导 (Skill)" /></div>'
+    + '<div><label class="text-xs text-slate-400">资源 id（可选，留空自动从文件名推导；仅小写字母/数字/短横线/下划线）</label>'
+    + '<input id="resUploadId" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-200" placeholder="如：ontology-modeling-wizard" /></div>'
+    + '<div><label class="text-xs text-slate-400">资源描述</label>'
+    + '<textarea id="resUploadDesc" rows="3" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-200" placeholder="用途说明，将展示在资源卡片上"></textarea></div>'
+    + '<div><label class="text-xs text-slate-400">用法</label>'
+    + '<textarea id="resUploadUsage" rows="2" class="mt-1 w-full bg-slate-900 border border-slate-700 rounded px-2 py-1 text-xs text-slate-200" placeholder="下载后如何使用"></textarea></div>'
+    + '<div class="flex justify-end gap-2 pt-1">'
+    + '<button class="px-3 py-1.5 rounded text-sm bg-slate-700 hover:bg-slate-600" onclick="closeModal()">取消</button>'
+    + '<button class="px-3 py-1.5 rounded text-sm bg-[#4f8cff] hover:bg-[#3d78e6] text-white" onclick="uploadResource()">上传</button>'
+    + '</div></div>';
+  showModal('上传资源', body);
+}
+
+// 提交上传资源
+async function uploadResource() {
+  if (!_isAdminUser()) { toast('上传资源需要平台管理员权限', 'err', 4000); return; }
+  const fileInput = $('resUploadFile');
+  const name = ($('resUploadName')?.value || '').trim();
+  const id = ($('resUploadId')?.value || '').trim();
+  const description = ($('resUploadDesc')?.value || '').trim();
+  const usage = ($('resUploadUsage')?.value || '').trim();
+  if (!fileInput.files || !fileInput.files[0]) return toast('请选择 zip 资源包', 'info');
+  if (!name) return toast('请填写资源名称', 'info');
+  const formData = new FormData();
+  formData.append('file', fileInput.files[0]);
+  formData.append('name', name);
+  if (id) formData.append('id', id);
+  formData.append('description', description);
+  formData.append('usage', usage);
+  try {
+    await api('/api/resources', { method: 'POST', body: formData, projectId: null });
+    closeModal();
+    toast('资源上传成功', 'ok', 3000);
+    loadResources();
+  } catch (e) {
+    toast('上传失败：' + (e.message || e), 'err', 6000);
   }
 }
 
